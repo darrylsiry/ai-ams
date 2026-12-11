@@ -1,15 +1,19 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { addInterestAction, policyNumberAction, cancelAction, issueTxAction, linkItemsAction, markIssuedAction, policyCheckAction, confirmNonpayAction, reinstateAction, removeInterestAction, renewAction, renewalStageAction, saveCoverageAction } from "../actions";
+import { addInterestAction, policyNumberAction, issueTxAction, linkItemsAction, markIssuedAction, policyCheckAction, confirmNonpayAction, reinstateAction, removeInterestAction, renewAction, renewalStageAction, saveCoverageAction } from "../actions";
 import { renewAllAction } from "../../certificates/actions";
+import { CancelForm } from "./cancel-form";
+import { RenewalPremium, StageControls } from "./renewal-fields";
 import { EndorseForm } from "./endorse-form";
 import { NotInMvp } from "@/components/not-mvp";
 import { Submit } from "@/components/submit";
-import { TaskLine } from "@/components/tasks";
+import { TaskLine, WorkingOn } from "@/components/tasks";
 import { Card, Empty, Field, Flash, KV, PageHeader, Pill, Status, Table, Tabs, cls } from "@/components/ui";
 import { aiEnabled } from "@/lib/ai";
 import { one, q } from "@/lib/db";
-import { addDays, daysBetween, money, plural, pct, todayISO, when, whenShort } from "@/lib/format";
+import { addDays, daysBetween, money, pct, plural, todayISO, usDate, when, whenDate, whenShort } from "@/lib/format";
+import { daysLeft } from "@/lib/priority";
+import { getSetting } from "@/lib/settings";
 import { itemDetails } from "@/lib/redact";
 import { NOT_RENEWABLE, compareTerms, prepareRenewal, renewalFollowUp, renewalWindowDays } from "@/lib/policies";
 import { CANCEL_REASONS, lobLabel, RENEWAL_STAGE_LABEL, RENEWAL_STAGES } from "@/lib/ref";
@@ -24,7 +28,7 @@ type P = { id: number; policy_number: string; client_id: number; client_name: st
   renewal_stage: string; remarket_reason: string | null; cancel_date: string | null; cancel_reason: string | null; cancel_method: string | null; return_premium: string | null; binder_number: string | null;
   binder_expires: string | null; issued_at: Date | null; policy_checked_at: Date | null; prior_number: string | null; renewal_number: string | null; opportunity_id: number | null };
 
-export default async function PolicyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; action?: string; task?: string; msg?: string; error?: string; cov?: string }> }) {
+export default async function PolicyPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; action?: string; task?: string; msg?: string; error?: string; cov?: string; inv?: string }> }) {
   const { id: idStr } = await params;
   const sp = await searchParams;
   const id = Number(idStr);
@@ -54,10 +58,11 @@ export default async function PolicyPage({ params, searchParams }: { params: Pro
 
   return (
     <div>
-      <Flash msg={sp.msg} error={sp.error} />
+      <Flash msg={sp.msg} error={sp.error} link={/^\d+$/.test(sp.inv ?? "") ? { href: `/documents/render?kind=invoice&invoice=${sp.inv}`, label: "Open invoice PDF" } : null} />
+      <WorkingOn task={sp.task} closes={sp.action !== "endorse"} />
       <PageHeader crumbs={[{ href: "/clients", label: "Clients" }, { href: `/clients/${p.client_id}`, label: p.client_name }]}
         title={<span className="flex flex-wrap items-center gap-3"><span className="font-mono">{p.policy_number}</span><Status s={p.status} />{!p.is_admitted && <Pill tone="violet">non-admitted</Pill>}</span>}
-        subtitle={<>{lobLabel(p.lob)}{lines.length > 1 ? ` package (${lines.map((l) => lobLabel(l.lob)).join(", ")})` : ""} · {p.carrier}{p.wholesaler ? ` via ${p.wholesaler}` : ""} · {p.effective_date} → {p.expiration_date}{inForce && <span className={left <= 30 ? "text-rose-600" : ""}> ({left >= 0 ? `${left} days left` : "expired"})</span>}</>}
+        subtitle={<>{lobLabel(p.lob)}{lines.length > 1 ? ` package (${lines.map((l) => lobLabel(l.lob)).join(", ")})` : ""} · {p.carrier}{p.wholesaler ? ` via ${p.wholesaler}` : ""} · {usDate(p.effective_date)} → {usDate(p.expiration_date)}{inForce && <span className={left <= 30 ? "text-rose-600" : ""}> ({left >= 0 ? `${left} days left` : "expired"})</span>}</>}
         actions={write && !inForce && p.status === "cancelled" ? <Link href={`/policies/${id}?action=reinstate${taskQ}`} className={cls.btn}>Reinstate</Link> : write && inForce && <>
           <Link href={`/policies/${id}?action=endorse${taskQ}`} className={cls.btn}>Endorse</Link>
           {p.status === "pending_cancel" ? <Link href={`/policies/${id}?action=reinstate${taskQ}`} className={cls.btn}>Reinstate</Link> : <Link href={`/policies/${id}?action=cancel${taskQ}`} className={cls.btn}>Cancel</Link>}
@@ -74,40 +79,27 @@ export default async function PolicyPage({ params, searchParams }: { params: Pro
       )}
       {sp.action === "nonpay" && write && p.status === "pending_cancel" && (
         <Card title="Non-pay notice on file" className="mb-5 border-amber-200 ring-2 ring-amber-100" pad>
-          <p className="mb-4 text-sm text-slate-700">Cancels <b>{p.cancel_date}</b> at 12:01 AM unless paid. Most notices end with payment, so check that first.</p>
+          <p className="mb-4 text-sm text-slate-700">Cancels <b>{usDate(p.cancel_date)}</b> at 12:01 AM unless paid. Most notices end with payment, so check that first.</p>
           <div className="grid gap-4 sm:grid-cols-2">
             <form action={reinstateAction} className="space-y-2"><input type="hidden" name="id" value={id} /><input type="hidden" name="task_id" value={sp.task ?? ""} />
               <input name="note" aria-label="Note" placeholder="e.g. Payment received by carrier 10/30, no lapse" className={cls.input} /><Submit className={cls.btnGreen}>Payment confirmed: reinstate</Submit></form>
             <form action={confirmNonpayAction} className="space-y-2"><input type="hidden" name="id" value={id} /><input type="hidden" name="task_id" value={sp.task ?? ""} />
-              {p.cancel_date && p.cancel_date > today ? <><p className="text-sm text-slate-500">The carrier can&apos;t have cancelled yet. This opens on {p.cancel_date}.</p><button disabled className={`${cls.btn} opacity-50`}>Carrier cancelled it</button></>
-                : <><p className="text-sm text-slate-500">Records the cancellation dated {p.cancel_date}, for non-payment.</p><Submit className={cls.btnDanger} confirm={`Cancel ${p.policy_number} effective ${p.cancel_date}? Coverage ends that day.`}>Carrier cancelled it</Submit></>}</form>
+              {p.cancel_date && p.cancel_date > today ? <><p className="text-sm text-slate-500">The carrier can&apos;t have cancelled yet. This opens on {usDate(p.cancel_date)}.</p><button disabled className={`${cls.btn} opacity-50`}>Carrier cancelled it</button></>
+                : <><p className="text-sm text-slate-500">Records the cancellation dated {usDate(p.cancel_date)}, for non-payment.</p><Submit className={cls.btnDanger} confirm={`Cancel ${p.policy_number} effective ${usDate(p.cancel_date)}? Coverage ends that day.`}>Carrier cancelled it</Submit></>}</form>
           </div>
         </Card>
       )}
       {sp.action === "nonpay" && write && (p.status === "active" || p.status === "bound") && (
         <Card title="Record non-pay notice" className="mb-5 border-amber-200 ring-2 ring-amber-100" pad>
-          <form action={cancelAction} className="grid gap-3 sm:grid-cols-4"><input type="hidden" name="id" value={id} /><input type="hidden" name="task_id" value={sp.task ?? ""} /><input type="hidden" name="pending" value="on" /><input type="hidden" name="reason" value="Non-payment" /><input type="hidden" name="from_nonpay" value="1" />
-            <Field label="Date on the notice"><input type="date" name="cancel_date" required min={today} className={cls.input} /></Field>
-            <Field label="Method"><select name="method" className={cls.input}><option>Pro rata</option><option>Short rate</option><option>Flat</option></select></Field>
-            <Field label="Return premium if it goes through" className="sm:col-span-2"><input name="return_premium" inputMode="decimal" defaultValue={proRataReturn(Number(p.premium), today, p.effective_date, p.expiration_date).toFixed(2)} className={cls.input} /><span className="mt-1 block text-[11px] text-slate-500">Pro rata from today. Change it to match the notice; 0 for none.</span></Field>
-            <p className="text-sm text-slate-600 sm:col-span-3">Coverage stays in force until that date. If it&apos;s paid, reinstate it from the policy.</p>
-            <div className="flex justify-end gap-2"><Link href={`/policies/${id}`} className={cls.btn}>Close</Link><Submit className={cls.btnPrimary}>Record notice</Submit></div>
-          </form>
+          <CancelForm id={id} task={sp.task} nonpay today={today} returnPremium={proRataReturn(Number(p.premium), today, p.effective_date, p.expiration_date).toFixed(2)} reasons={CANCEL_REASONS} policyNumber={p.policy_number} />
         </Card>
       )}
       {sp.action === "nonpay" && p.status === "cancelled" && (
-        <Card title="Already cancelled" className="mb-5" pad><p className="text-sm text-slate-700">This policy was cancelled{p.cancel_date ? ` on ${p.cancel_date}` : ""}. If the carrier accepted payment, use Reinstate above.</p></Card>
+        <Card title="Already cancelled" className="mb-5" pad><p className="text-sm text-slate-700">This policy was cancelled{p.cancel_date ? ` on ${usDate(p.cancel_date)}` : ""}. If the carrier accepted payment, use Reinstate above.</p></Card>
       )}
       {sp.action === "cancel" && write && inForce && (
         <Card title="Cancel this policy" className="mb-5 border-rose-200 ring-2 ring-rose-100" pad>
-          <form action={cancelAction} className="grid gap-3 sm:grid-cols-4"><input type="hidden" name="id" value={id} /><input type="hidden" name="task_id" value={sp.task ?? ""} />
-            <Field label="Cancellation date"><input type="date" name="cancel_date" required defaultValue={today} className={cls.input} /></Field>
-            <Field label="Reason"><select name="reason" className={cls.input}>{CANCEL_REASONS.map((r) => <option key={r}>{r}</option>)}</select></Field>
-            <Field label="Method"><select name="method" className={cls.input}><option>Pro rata</option><option>Short rate</option><option>Flat</option></select></Field>
-            <Field label="Return premium"><input name="return_premium" inputMode="decimal" defaultValue={proRataReturn(Number(p.premium), today, p.effective_date, p.expiration_date).toFixed(2)} className={cls.input} /><span className="mt-1 block text-[11px] text-slate-500">Pro rata from today. Change it if the date or method differ; 0 for none.</span></Field>
-            <label className="flex items-center gap-2 text-sm sm:col-span-3"><input type="checkbox" name="pending" /> This is a notice of cancellation (non-pay) — it cancels on the date unless paid</label>
-            <div className="flex justify-end gap-2"><Link href={`/policies/${id}`} className={cls.btn}>Close</Link><Submit className={cls.btnDanger} confirm={`Record this for ${p.policy_number}? Without the notice box ticked, coverage ends on the date above.`}>Record</Submit></div>
-          </form>
+          <CancelForm id={id} task={sp.task} nonpay={false} today={today} returnPremium={proRataReturn(Number(p.premium), today, p.effective_date, p.expiration_date).toFixed(2)} reasons={CANCEL_REASONS} policyNumber={p.policy_number} />
         </Card>
       )}
       {sp.action === "reinstate" && write && (p.status === "pending_cancel" || p.status === "cancelled") && (
@@ -124,11 +116,11 @@ export default async function PolicyPage({ params, searchParams }: { params: Pro
           <div className="space-y-5 lg:col-span-2">
             {p.status === "bound" && (
               <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                Bound under binder {p.binder_number ?? ""}{p.binder_expires ? `, expires ${p.binder_expires}` : ""}. Waiting for the carrier&apos;s policy.
+                Bound under binder {p.binder_number ?? ""}{p.binder_expires ? `, expires ${usDate(p.binder_expires)}` : ""}. Waiting for the carrier&apos;s policy.
                 {write && <form action={markIssuedAction} className="ml-auto flex items-center gap-2"><input type="hidden" name="id" value={id} />{p.policy_number.startsWith("PENDING-") && <input name="new_number" required aria-label="Carrier's policy number" placeholder="Carrier's policy number" className="rounded border border-amber-300 bg-white px-2 py-1 text-xs" />}<Submit className={cls.btnSm}>Carrier policy received</Submit></form>}
               </div>
             )}
-            {p.status === "pending_cancel" && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">Pending cancellation for {p.cancel_reason?.toLowerCase()} on <b>{p.cancel_date}</b>. Contact the insured; reinstate when payment is confirmed.</div>}
+            {p.status === "pending_cancel" && <div className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900">Pending cancellation for {p.cancel_reason?.toLowerCase()} on <b>{usDate(p.cancel_date)}</b>. Contact the insured; reinstate when payment is confirmed.</div>}
             <Card title="Summary" pad>
               <KV cols={3} items={[
                 ["Client", <Link key="c" href={`/clients/${p.client_id}`} className={cls.link}>{p.client_name}</Link>], ["Carrier", p.carrier], ["Line", lobLabel(p.lob)],
@@ -137,7 +129,7 @@ export default async function PolicyPage({ params, searchParams }: { params: Pro
                 ["Finance company", p.finance_company ?? "—"], ["Issued", p.issued_at ? whenShort(p.issued_at) : "Not yet"], ["Policy checked", p.policy_checked_at ? whenShort(p.policy_checked_at) : <Pill key="pc" tone="amber">not yet</Pill>],
                 ...(p.prior_policy_id ? [["Prior term", <Link key="pr" href={`/policies/${p.prior_policy_id}`} className={cls.link}>{p.prior_number}</Link>] as [string, React.ReactNode]] : []),
                 ...(p.renewal_policy_id ? [["Renewed as", <Link key="rn" href={`/policies/${p.renewal_policy_id}`} className={cls.link}>{p.renewal_number}</Link>] as [string, React.ReactNode]] : []),
-                ...(p.cancel_date ? [["Cancellation", `${p.cancel_date} · ${p.cancel_reason} · ${p.cancel_method}${p.return_premium ? ` · return ${money(p.return_premium)}` : ""}`] as [string, string]] : []),
+                ...(p.cancel_date ? [["Cancellation", `${usDate(p.cancel_date)} · ${p.cancel_reason} · ${p.cancel_method}${p.return_premium ? ` · return ${money(p.return_premium)}` : ""}`] as [string, string]] : []),
               ]} />
               {p.description && <p className="mt-3 text-sm text-slate-600">{p.description}</p>}
               {write && inForce && !p.policy_number.startsWith("PENDING-") && <details className="mt-3 text-xs"><summary className="cursor-pointer text-slate-500">Correct policy number</summary><form action={policyNumberAction} className="mt-2 flex items-center gap-2"><input type="hidden" name="id" value={id} /><input name="new_number" required defaultValue={p.policy_number} aria-label="Policy number" className={cls.inputInline} /><Submit className={cls.btnSm} confirm="Change the policy number? Certificates and documents print the new one from now on.">Save number</Submit></form></details>}
@@ -145,8 +137,8 @@ export default async function PolicyPage({ params, searchParams }: { params: Pro
             <Card title="Transactions">
               <Table head={["Effective", "Type", "Description", { label: "Premium", num: true }, "Status", ""]}>
                 {txs.map((t) => <tr key={t.id}>
-                  <td className={`${cls.td} text-xs tabular-nums`}>{t.effective_date}</td><td className={`${cls.td} text-xs`}>{t.kind.replace("_", " ")}</td>
-                  <td className={cls.td}>{t.description}<div className="text-[11px] text-slate-400">{t.by} · {whenShort(t.created_at)}</div></td>
+                  <td className={`${cls.td} text-xs tabular-nums`}>{usDate(t.effective_date)}</td><td className={`${cls.td} text-xs`}>{t.kind.replace("_", " ")}</td>
+                  <td className={cls.td}>{t.description}<div className="text-[11px] text-slate-500">{t.by} · {whenShort(t.created_at)}</div></td>
                   <td className={cls.num}>{Number(t.premium_change) ? money(t.premium_change, true) : "—"}</td><td className={cls.td}><Status s={t.status} /></td>
                   <td className={`${cls.td} text-right`}>{t.status === "pending" && write && <span className="flex justify-end gap-1">
                     <form action={issueTxAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="tx_id" value={t.id} /><input type="hidden" name="issued" value="1" />{t.kind === "cancellation" ? <Submit className={cls.btnSm} confirm="Finalize this cancellation now?">Cancel now</Submit> : <Submit className={cls.btnSm}>Issued</Submit>}</form>
@@ -171,10 +163,10 @@ export default async function PolicyPage({ params, searchParams }: { params: Pro
       {tab === "interests" && <InterestsTab id={id} write={write} />}
       {tab === "renewal" && <RenewalTab p={p} write={write} />}
       {tab === "check" && (
-        <Card title="Policy check (POL-20)" pad>
+        <Card title="Policy check" pad>
           <p className="mb-3 text-sm text-slate-600">Compare the carrier&apos;s issued policy with what was bound: named insured, address, dates, limits, deductibles, forms, interests and schedules. {p.policy_checked_at ? <b>Last checked {when(p.policy_checked_at)}.</b> : <b className="text-amber-700">Not checked yet.</b>}</p>
           {write && <form action={policyCheckAction} className="space-y-3"><input type="hidden" name="id" value={id} />
-            <Field label={`Carrier policy PDF — ${aiEnabled() ? "Claude compares it with this record and lists every discrepancy" : "AI comparison needs ANTHROPIC_API_KEY"}`}><input type="file" name="file" accept="application/pdf" className="text-sm" /></Field>
+            <Field label={`Carrier policy PDF — ${aiEnabled() ? "Claude compares it with this record and lists every discrepancy" : "automatic comparison not set up yet (ask your administrator)"}`}><input type="file" name="file" accept="application/pdf" className="text-sm" /></Field>
             <Field label="Or record your manual check"><textarea name="result" rows={2} placeholder="e.g. Checked dec page: all matches except mailing address — correction requested" className={cls.input} /></Field>
             <Submit className={cls.btnPrimary} pending={aiEnabled() ? "Claude is reading the policy…" : "Saving…"}>Record check</Submit>
           </form>}
@@ -192,7 +184,7 @@ async function PolicyCerts({ id }: { id: number }) {
     "SELECT ce.id, ce.cert_number, oi.name AS holder, ce.status FROM certificate_policies cp JOIN certificates ce ON ce.id = cp.certificate_id LEFT JOIN other_interests oi ON oi.id = ce.holder_id WHERE cp.policy_id = $1 AND ce.status = 'issued' ORDER BY ce.issued_at DESC LIMIT 8", [id]);
   return (
     <Card title={`Certificates · ${certs.length}`}>
-      {certs.length === 0 ? <Empty>None issued on this policy.</Empty> : <ul className="divide-y divide-slate-100">{certs.map((c) => <li key={c.id} className="px-4 py-2 text-sm"><Link href={`/certificates/${c.id}`} className={cls.link}>{c.holder ?? c.cert_number}</Link><div className="font-mono text-[11px] text-slate-400">{c.cert_number}</div></li>)}</ul>}
+      {certs.length === 0 ? <Empty>None issued on this policy.</Empty> : <ul className="divide-y divide-slate-100">{certs.map((c) => <li key={c.id} className="px-4 py-2 text-sm"><Link href={`/certificates/${c.id}`} className={cls.link}>{c.holder ?? c.cert_number}</Link><div className="font-mono text-[11px] text-slate-500">{c.cert_number}</div></li>)}</ul>}
     </Card>
   );
 }
@@ -237,7 +229,7 @@ async function ScheduleTab({ id, clientId, write, pii }: { id: number; clientId:
           <ul className="divide-y divide-slate-100">{items.map((i) => (
             <li key={i.id} className="flex items-start gap-3 px-4 py-2 text-sm">
               <input type="checkbox" name="item_ids" value={i.id} defaultChecked={i.on} disabled={!write} className="mt-1" />
-              <div><span className="mr-2 text-[11px] uppercase text-slate-400">{i.kind.replace("_", " ")}</span>{i.label}
+              <div><span className="mr-2 text-[11px] uppercase text-slate-500">{i.kind.replace("_", " ")}</span>{i.label}
                 <div className="text-xs text-slate-500">{itemDetails(i.kind, i.data, pii).slice(0, 5).map(([k, v]) => `${k}: ${v}`).join(" · ")}</div></div>
             </li>))}</ul>
           {write && <div className="border-t border-slate-100 px-4 py-2.5"><Submit className={cls.btn}>Save schedule for this policy</Submit></div>}
@@ -288,7 +280,11 @@ async function RenewalTab({ p, write }: { p: P; write: boolean }) {
     return <Comparison cmp={cmp} priorId={p.renewal_policy_id} priorNumber={p.renewal_number} renewedTo />;
   }
   if (NOT_RENEWABLE.includes(p.status)) return <div className="space-y-5">{priorCmp && <Comparison cmp={priorCmp} priorId={p.prior_policy_id!} priorNumber={p.prior_number} />}<Card title="Renew this policy" pad><p className="text-sm text-slate-500">This policy is {p.status.replace("_", "-")}, so it can&apos;t be renewed. Write a new policy instead.</p></Card></div>;
-  const draft = await prepareRenewal(p.id);
+  const [draft, threshold, renewalTasks] = await Promise.all([
+    prepareRenewal(p.id),
+    getSetting<number>("remarket_threshold_pct", 10),
+    q<{ subject: string }>("SELECT subject FROM activities WHERE policy_id = $1 AND code IN ('REN-REVIEW','REN-PROC','REN-REMKT') AND status IN ('open','waiting') ORDER BY id", [p.id]),
+  ]);
   const left = daysBetween(today, p.expiration_date);
   const lead = await renewalWindowDays();
   // A term that isn't due yet, typically one that just started, gets what comes next rather than another renewal form (UX-035).
@@ -297,11 +293,11 @@ async function RenewalTab({ p, write }: { p: P; write: boolean }) {
   const opens = new Date(`${addDays(p.expiration_date, -lead)}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
   const renewForm = write ? (
           <form action={renewAction} className="grid gap-3 sm:grid-cols-3"><input type="hidden" name="id" value={p.id} /><input type="hidden" name="draft_carrier_id" value={draft.carrierId} /><input type="hidden" name="draft_commission_pct" value={draft.commissionPct} />
-            <Field label="Renewal policy number"><input name="policy_number" required defaultValue={draft.policyNumber.replace(/-(\d+)$/, (_m, n) => `-${String(Number(n) + 1).padStart(2, "0")}`)} className={cls.input} /></Field>
+            <Field label="Renewal policy number" hint="Suggested. Check it against the carrier's renewal"><input name="policy_number" required defaultValue={draft.policyNumber.replace(/-(\d+)$/, (_m, n) => `-${String(Number(n) + 1).padStart(2, "0")}`)} className={cls.input} /></Field>
             <Field label="Effective"><input type="date" name="effective_date" required defaultValue={draft.effectiveDate} className={cls.input} /></Field>
             <Field label="Term"><select name="term_months" defaultValue={String(draft.termMonths)} className={cls.input}><option value="12">12 months</option><option value="6">6 months</option></select></Field>
             <Field label="Carrier" hint="Pick another carrier to record a rewrite"><select name="carrier_id" defaultValue={draft.carrierId} className={cls.input}>{carriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
-            <Field label={`Renewal premium (expiring ${money(draft.premium)})`}><input name="premium" required inputMode="decimal" defaultValue={draft.premium.toFixed(2)} className={cls.input} /></Field>
+            <RenewalPremium expiring={draft.premium} threshold={Number(threshold)} />
             <Field label="Commission %"><input name="commission_pct" inputMode="decimal" defaultValue={draft.commissionPct} className={cls.input} /></Field>
             <Field label="Billing"><select name="bill_mode" defaultValue={draft.billMode} className={cls.input}><option value="direct">Direct bill</option><option value="agency">Agency bill</option></select></Field>
             <div className="flex items-end sm:col-span-2"><Submit className={cls.btnPrimary}>Create renewal term</Submit></div>
@@ -314,11 +310,9 @@ async function RenewalTab({ p, write }: { p: P; write: boolean }) {
     <div className="grid gap-5 lg:grid-cols-3">
       <Card title="Renewal stage" pad>
         <ol className="space-y-1.5 text-sm">{RENEWAL_STAGES.slice(0, 6).map((s) => <li key={s} className={`flex items-center gap-2 ${s === p.renewal_stage ? "font-semibold text-indigo-700" : "text-slate-500"}`}><span className={`h-2 w-2 rounded-full ${s === p.renewal_stage ? "bg-indigo-600" : "bg-slate-300"}`} />{RENEWAL_STAGE_LABEL[s]}</li>)}</ol>
-        <p className="mt-3 text-xs text-slate-500">Expires {p.expiration_date} ({left} days). {p.remarket_reason && `Note: ${p.remarket_reason}`}</p>
+        <p className="mt-3 text-xs text-slate-500">{left < 0 ? `Expired ${whenDate(p.expiration_date)}` : `Expires ${whenDate(p.expiration_date)} (${daysLeft(left)})`}. {p.remarket_reason && `Note: ${p.remarket_reason}`}</p>
         {write && <form action={renewalStageAction} className="mt-3 space-y-2"><input type="hidden" name="id" value={p.id} />
-          <select name="stage" defaultValue={p.renewal_stage} className={cls.input}>{RENEWAL_STAGES.filter((s) => s !== "renewed").map((s) => <option key={s} value={s}>{RENEWAL_STAGE_LABEL[s]}</option>)}</select>
-          <input name="reason" placeholder="Reason (required for remarket, lost, non-renewal)" className={cls.input} />
-          <Submit className={`${cls.btn} w-full`}>Update stage</Submit></form>}
+          <StageControls stage={p.renewal_stage} stages={RENEWAL_STAGES.filter((s) => s !== "renewed").map((s) => ({ value: s, label: RENEWAL_STAGE_LABEL[s] }))} policyNumber={p.policy_number} openTasks={renewalTasks.map((t) => t.subject)} /></form>}
       </Card>
       {notDue ? (
         <Card title={after ? "Next steps" : "Not due for renewal yet"} className="lg:col-span-2" pad>

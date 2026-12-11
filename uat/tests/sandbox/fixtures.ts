@@ -160,7 +160,9 @@ export const field = (page: Page, name: string) => page.locator(`:is(input, sele
 /** Choose a client in the search box: type the name, take the row with that client's code (names can repeat). */
 export async function pickClient(page: Page, id: string | number) {
   const [name, code] = sql(`SELECT name, code FROM clients WHERE id = ${Number(id)}`)[0];
-  await page.getByRole("combobox", { name: "Client" }).fill(name);
+  // The picker is named for its job: "Client", "Insured" on certificates and claims (UX-040),
+  // "Client with an open balance" on receipts, "Duplicate client to merge".
+  await page.getByRole("combobox", { name: /client|insured/i }).fill(name);
   await page.getByRole("option").filter({ hasText: code }).click();
 }
 /** The number at the end of a URL path like /tasks/123. */

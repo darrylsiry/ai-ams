@@ -92,7 +92,7 @@ test("policy check: recorded by hand, with the task kept up to date; a non-PDF i
   await expectError(page, "Upload the carrier's policy as a PDF.");
   await field(page, "file").setInputFiles({ name: "policy.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") });
   await page.getByRole("button", { name: "Record check" }).click();
-  await expectError(page, "AI policy check needs ANTHROPIC_API_KEY");
+  await expectError(page, "The automatic policy check isn't available right now");
   await expect(page.getByText("Not checked yet."), "an unread PDF doesn't count as checked").toBeVisible();
   await field(page, "result").fill(`Checked dec page against the binder ${T}: all matches`);
   await page.getByRole("button", { name: "Record check" }).click();
@@ -246,7 +246,9 @@ test("pending non-pay: the notice warns, then reinstating restores it", async ({
   await page.getByRole("button", { name: "Record", exact: true }).click();
   await expectFlash(page, "Pending cancellation recorded — reminders will follow");
   await expect(page.locator("h1").getByText("pending cancel")).toBeVisible();
-  await expect(page.getByText(`Pending cancellation for non-payment on ${addDays(today, 10)}`)).toBeVisible();
+  // UX-024: dates read MM/DD/YYYY.
+  const [y, m, d] = addDays(today, 10).split("-");
+  await expect(page.getByText(`Pending cancellation for non-payment on ${m}/${d}/${y}`)).toBeVisible();
   await page.goto("/policies?status=pending_cancel");
   await expect(page.locator(`a[href="/policies/${id}"]`)).toBeVisible();
 

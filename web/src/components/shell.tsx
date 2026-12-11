@@ -47,10 +47,14 @@ export function Sidebar({ items, agency }: { items: NavItem[]; agency: string })
   );
 }
 
+/** The phone's menu: a strip of links, with the current page marked (UX-059). */
 export function MobileNav({ items }: { items: NavItem[] }) {
+  const path = usePathname();
+  const active = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));
   return (
-    <nav className="flex gap-3 overflow-x-auto border-b border-slate-200 bg-slate-900 px-3 py-2 text-xs text-slate-200 md:hidden">
-      {items.map((i) => <Link key={i.href} href={i.href} className="whitespace-nowrap">{i.label}{i.count ? ` (${i.count})` : ""}</Link>)}
+    <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-900 px-2 py-1.5 text-sm text-slate-200 md:hidden">
+      {items.map((i) => <Link key={i.href} href={i.href} aria-current={active(i.href) ? "page" : undefined}
+        className={`inline-flex min-h-10 items-center whitespace-nowrap rounded-md px-2.5 ${active(i.href) ? "bg-slate-700 font-medium text-white" : "hover:bg-slate-800"}`}>{i.label}{i.count ? ` (${i.count})` : ""}</Link>)}
     </nav>
   );
 }
@@ -78,17 +82,27 @@ export function Menu({ label, children, align = "right", buttonClass }: { label:
   );
 }
 
-/** Global keyboard shortcuts: "/" focuses search, "n" starts the next task (outside text fields). */
+/**
+ * Global keyboard shortcuts: "/" focuses search, "n" starts the next task (outside text fields).
+ * Once anything on the page has been typed into, "n" asks before leaving it (UX-063).
+ */
 export function Shortcuts() {
+  const path = usePathname();
   useEffect(() => {
+    let typed = false;
+    const input = (e: Event) => { if ((e.target as HTMLElement).closest("form") && !(e.target as HTMLElement).closest("#global-search")) typed = true; };
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
       if (t.closest("input, textarea, select, [contenteditable]") || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "/") { e.preventDefault(); (document.getElementById("global-search") as HTMLInputElement | null)?.focus(); }
-      if (e.key === "n") { window.location.href = "/tasks/next"; }
+      if (e.key === "n") {
+        if (typed && !window.confirm("Go to your next task? What you typed on this page will be lost.")) return;
+        window.location.href = "/tasks/next";
+      }
     };
+    document.addEventListener("input", input, true);
     document.addEventListener("keydown", key);
-    return () => document.removeEventListener("keydown", key);
-  }, []);
+    return () => { document.removeEventListener("input", input, true); document.removeEventListener("keydown", key); };
+  }, [path]);
   return null;
 }

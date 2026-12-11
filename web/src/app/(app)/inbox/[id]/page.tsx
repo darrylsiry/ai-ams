@@ -1,8 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ignoreAction, linkClientAction, replyAction, retypeAction, reviewedAction } from "../actions";
+import { ignoreAction, linkClientAction, replyAction, restoreAction, retypeAction, reviewedAction } from "../actions";
 import { ClientPicker } from "@/components/client-picker";
-import { NotInMvp } from "@/components/not-mvp";
 import { Submit } from "@/components/submit";
 import { Card, Field, Flash, KV, PageHeader, Pill, Status, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
@@ -51,7 +50,7 @@ export default async function EmailPage({ params, searchParams }: { params: Prom
             <Card title="Reply" pad>
               <form action={replyAction} className="space-y-2"><input type="hidden" name="id" value={e.id} />
                 <textarea name="body" rows={4} placeholder={`Reply to ${e.original_from_addr ?? e.from_addr}…`} className={cls.input} />
-                <div className="flex items-center gap-2"><Submit className={cls.btnPrimary}>Send reply</Submit>{!emailEnabled() && <NotInMvp id="WRK-25O" variant="inline" label="Sending needs SMTP" />}</div>
+                <div className="flex flex-wrap items-center gap-2"><Submit className={cls.btnPrimary}>{emailEnabled() ? "Send reply" : "Log reply (not sent)"}</Submit>{!emailEnabled() && <span className="text-xs text-slate-600">Outbound email isn&apos;t connected, so this only records the reply. Send it from your own mailbox.</span>}</div>
               </form>
             </Card>
           )}
@@ -88,6 +87,7 @@ export default async function EmailPage({ params, searchParams }: { params: Prom
                 </form>
               </Card>
             )}
+            {e.status === "ignored" && <form action={restoreAction}><input type="hidden" name="id" value={e.id} /><Submit className={`${cls.btn} w-full`}>Restore to triage</Submit></form>}
             {e.status !== "ignored" && <form action={ignoreAction}><input type="hidden" name="id" value={e.id} /><Submit className={`${cls.btnDanger} w-full`} confirm="Ignore this email? Its task is cancelled too, unless another email shares it.">Ignore — no action needed</Submit></form>}
           </>}
         </div>

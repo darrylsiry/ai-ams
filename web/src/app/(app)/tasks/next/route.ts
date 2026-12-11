@@ -9,7 +9,10 @@ export const dynamic = "force-dynamic";
 export async function GET(req: Request) {
   const u = await currentUser();
   const queue = await queueFor(u.id, todayISO());
-  const msg = new URL(req.url).searchParams.get("msg");
-  const to = queue[0] ? `/tasks/${queue[0].id}?focus=1${msg ? `&msg=${encodeURIComponent(msg)}` : ""}` : `/?msg=${encodeURIComponent(msg ? `${msg} Your queue is clear.` : "Your queue is clear.")}`;
+  const sp = new URL(req.url).searchParams;
+  const msg = sp.get("msg");
+  // Undo for the task just finished travels with the message (UX-006).
+  const undo = ["undo", "follow", "given"].map((k) => (/^\d+$/.test(sp.get(k) ?? "") ? `&${k}=${sp.get(k)}` : "")).join("");
+  const to = queue[0] ? `/tasks/${queue[0].id}?focus=1${msg ? `&msg=${encodeURIComponent(msg)}` : ""}${undo}` : `/?msg=${encodeURIComponent(msg ? `${msg} Your queue is clear.` : "Your queue is clear.")}${undo}`;
   return new NextResponse(null, { status: 303, headers: { Location: to } });
 }

@@ -222,6 +222,16 @@ export async function ignoreEmail(id: number, user: Pick<User, "id">, c: Queryab
   return t.shared;
 }
 
+/** Undo Ignore (UX-048): the email goes back to triage and the task its ignoring cancelled opens again. Says whether one did. */
+export async function restoreEmail(id: number, c: Queryable): Promise<boolean> {
+  const t = await emailTask(id, c);
+  await c.query("UPDATE emails SET status = 'new' WHERE id = $1 AND status = 'ignored'", [id]);
+  if (!t.activityId) return false;
+  const r = await c.query("UPDATE activities SET status = 'open', outcome = NULL, completed_at = NULL, completed_by_id = NULL, updated_at = now() WHERE id = $1 AND status = 'cancelled' AND outcome = 'Email needs no action'", [t.activityId]);
+  if (r.rowCount) await systemNote(t.activityId, "Reopened: the email was restored to triage.", c);
+  return !!r.rowCount;
+}
+
 export class EmailNeedsClient extends Error { constructor() { super("Choose the client first. Unmatched email stays in triage."); } }
 
 /** Staff confirm the match ("Looks right"), which is what releases attachments held at intake (CR-038). Says whether any were. There must be a match to confirm (UX-038). */

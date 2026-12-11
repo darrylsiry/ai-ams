@@ -2,7 +2,7 @@ import { audit } from "./audit";
 import { purgeOldAccessRequests } from "./access-request-store";
 import { flagCertificates } from "./certificates";
 import { db, one, q, tx, type Queryable } from "./db";
-import { addDays, todayISO } from "./format";
+import { addDays, todayISO, usDate } from "./format";
 import { finalizeCancellation } from "./policies";
 import { DEFAULTS, getSetting } from "./settings";
 import { createActivity, remindOpenNonpay } from "./work";
@@ -31,7 +31,7 @@ export async function pendingCancellationTasks(today: string, days: number, acto
   let made = 0;
   for (const p of pend) {
     if (await remindOpenNonpay(p.id, p.cancel_date, today, actor, on)) continue;
-    if (await createActivity({ code: "NONPAY", subject: `${p.client} ${p.policy_number} cancels ${p.cancel_date} unless paid`,
+    if (await createActivity({ code: "NONPAY", subject: `${p.client} ${p.policy_number} cancels ${usDate(p.cancel_date)} unless paid`,
       ownerId: p.owner, clientId: p.client_id, policyId: p.id, dueDate: today, source: "automation", autoKey: `pendcancel:${p.id}:${p.cancel_date}`, actor }, on)) made++;
   }
   return made;
@@ -56,7 +56,7 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
     [today, lead.personal, lead.commercial_small, lead.commercial_large, lead.large_premium]);
   for (const p of due) {
     add("Renewal reviews", await createActivity({ code: "REN-REVIEW", subject: `Renewal review: ${p.client} ${p.lob} ${p.policy_number}`,
-      description: `Expires ${p.expiration_date}. Review coverage, claims and pricing; decide whether to renew as-is or remarket.`,
+      description: `Expires ${usDate(p.expiration_date)}. Review coverage, claims and pricing; decide whether to renew as-is or remarket.`,
       ownerId: p.owner, clientId: p.client_id, policyId: p.id, source: "automation", autoKey: `ren-review:${p.id}`, actor }));
   }
 
@@ -67,7 +67,7 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
       WHERE p.status = 'active' AND p.renewal_policy_id IS NULL AND p.renewal_stage NOT IN ('renewed','lost','non_renewed')
         AND p.expiration_date BETWEEN $1::date AND $1::date + 7`, [today]);
   for (const p of late) {
-    add("Renewals at risk", await createActivity({ code: "REN-PROC", priority: "high", subject: `Renewal not processed: ${p.client} ${p.policy_number} expires ${p.expiration_date}`,
+    add("Renewals at risk", await createActivity({ code: "REN-PROC", priority: "high", subject: `Renewal not processed: ${p.client} ${p.policy_number} expires ${usDate(p.expiration_date)}`,
       ownerId: p.owner, clientId: p.client_id, policyId: p.id, dueDate: today, source: "automation", autoKey: `ren-late:${p.id}`, actor }));
   }
 
@@ -76,7 +76,7 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
     `SELECT p.id, p.client_id, p.binder_number, p.account_manager_id AS owner, c.name AS client, p.binder_expires
        FROM policies p JOIN clients c ON c.id = p.client_id WHERE p.status = 'bound' AND p.binder_expires <= $1::date + $2::int`, [today, windows.binder_days]);
   for (const b of binders) {
-    add("Binders expiring", await createActivity({ code: "BINDER-EXP", subject: `Binder ${b.binder_number ?? ""} for ${b.client} expires ${b.binder_expires}`.replace(/\s+/g, " "),
+    add("Binders expiring", await createActivity({ code: "BINDER-EXP", subject: `Binder ${b.binder_number ?? ""} for ${b.client} expires ${usDate(b.binder_expires)}`.replace(/\s+/g, " "),
       ownerId: b.owner, clientId: b.client_id, policyId: b.id, dueDate: b.binder_expires < today ? today : b.binder_expires, source: "automation", autoKey: `binder:${b.id}:${b.binder_expires}`, actor }));
   }
 
@@ -106,7 +106,7 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
   // 6. Agency-bill invoices more than 10 days past due. Credits are money the agency owes, so they never count (CR-036).
   for (const i of await pastDueInvoices(today, windows.invoice_past_due_days)) {
     add("Past-due invoices", await createActivity({ code: "BILL-INQ", priority: "high", subject: `Past-due invoice ${i.invoice_number}: ${i.client}`,
-      description: `Due ${i.due_date}. Contact the insured before the carrier cancels for non-payment.`, ownerId: i.owner, clientId: i.client_id, policyId: i.policy_id,
+      description: `Due ${usDate(i.due_date)}. Contact the insured before the carrier cancels for non-payment.`, ownerId: i.owner, clientId: i.client_id, policyId: i.policy_id,
       source: "automation", autoKey: `pastdue:${i.id}`, actor }));
   }
 
@@ -129,7 +129,16 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
       policyId: s.policy_id, claimId: s.id, source: "automation", autoKey: `claimfu:${s.id}:${week}`, actor }));
   }
 
-  // 9. Requests for a login past their retention period.
+  // 9. Coverage-risk work snoozed too close to its deadline comes back two days ahead of it (UX-044).
+  await db.query(`UPDATE activities a SET snoozed_until = NULL, updated_at = now()
+      FROM activity_codes ac
+     WHERE ac.code = a.code AND a.status = 'open' AND a.snoozed_until > $1::date
+       AND (SELECT CASE WHEN a.code IN ('NONPAY','UW-CANC') THEN coalesce(p.cancel_date, a.due_date)
+                        WHEN a.code = 'BINDER-EXP' THEN coalesce(p.binder_expires, a.due_date)
+                        WHEN ac.category = 'Renewal' THEN p.expiration_date END
+              FROM (SELECT 1) one LEFT JOIN policies p ON p.id = a.policy_id) - 2 <= $1::date`, [today]);
+
+  // 10. Requests for a login past their retention period.
   await purgeOldAccessRequests();
 
   const result: AutomationResult = { ranOn: today, created, expired: exp.rowCount ?? 0, cancelled };

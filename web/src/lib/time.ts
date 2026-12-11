@@ -32,5 +32,12 @@ export const whenShort = (d: Date | string, now: Date = new Date()) => {
   });
 };
 
+/** `10/31/2026`: the short US date for table columns (UX-024). Accepts `YYYY-MM-DD` or a Date. */
+export const usDate = (d: Date | string | null | undefined) => {
+  if (!d) return "—";
+  if (typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d)) { const [y, m, day] = d.split("-"); return `${m}/${day}/${y}`; }
+  return new Date(d).toLocaleDateString("en-US", { timeZone: DISPLAY_TIME_ZONE, month: "2-digit", day: "2-digit", year: "numeric" });
+};
+
 /** ISO value for `<time dateTime>`. */
 export const iso = (d: Date | string) => new Date(d).toISOString();

@@ -163,7 +163,7 @@ export async function askAction(f: FormData) {
     "Recent work:", ...acts.map((a) => `- ${new Date(a.created_at).toISOString().slice(0, 10)} ${a.subject} [${a.status}]${a.outcome ? ` → ${a.outcome}` : ""}`)].join("\n");
   const r = await askAccountAI(context, question);
   await audit({ actor: u.username, action: "client.asked", entityType: "client", entityId: id, summary: question.slice(0, 120) });
-  if (!r) fail(`/clients/${id}`, "Account Q&A needs ANTHROPIC_API_KEY and the assist turned on in Admin > Settings. Without it, use the tabs on this page.");
+  if (!r) fail(`/clients/${id}`, "Account questions aren't set up yet: ask your administrator. Until then, the tabs on this page hold the answers.");
   // Kept as a note on the account (not in the URL): the answer can contain client details.
   await db.query("INSERT INTO activity_notes (client_id, author_id, kind, body) VALUES ($1,$2,'system',$3)",
     [id, u.id, `Asked Claude: ${question}\n\n${r!.answer}${r!.sources.length ? `\n\nBased on: ${r!.sources.join(", ")}` : ""}`]);

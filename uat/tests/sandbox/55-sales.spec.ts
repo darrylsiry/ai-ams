@@ -25,7 +25,7 @@ test("new opportunity on a new prospect, with its first task", async ({ as }) =>
   await page.getByRole("checkbox", { name: "General Liability" }).check();
   await field(page, "est_premium").fill("15000");
   await field(page, "source").fill("Referral");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("button", { name: "Create opportunity", exact: true }).click();
   await expectFlash(page, "Opportunity created");
   const opp = idFrom(page.url(), "sales");
   saveState({ opp });
@@ -71,7 +71,7 @@ test("submit to markets, record a declination and a quote; the stage follows", a
   await otherRow.locator('select[name="status"]').selectOption("declined");
   await otherRow.locator('input[name="declination_reason"]').fill("Class not written");
   await otherRow.getByRole("button", { name: "Save" }).click();
-  await expectFlash(page, "Submission updated");
+  await expectFlash(page, `${other} updated`);
   await expect(page.getByRole("row").filter({ hasText: other! }).getByText("Class not written")).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: other! }).getByRole("link", { name: "Bind →" }), "nothing to bind on a declination").toHaveCount(0);
 
@@ -80,7 +80,8 @@ test("submit to markets, record a declination and a quote; the stage follows", a
   await pfc.locator('select[name="status"]').selectOption("quoted");
   await pfc.locator('input[name="quoted_premium"]').fill("14250");
   await pfc.getByRole("button", { name: "Save" }).click();
-  await expectFlash(page, "Submission updated");
+  // UX-050: the message names the carrier and the quote.
+  await expectFlash(page, "Piedmont Fire & Casualty quoted $14,250.00");
   await expect(page.getByRole("row").filter({ hasText: "Piedmont Fire & Casualty" }).getByText("$14,250")).toBeVisible();
   await expect(page.locator("main").getByText("quoted", { exact: true }).first()).toBeVisible();
   await page.goto("/sales");
@@ -118,13 +119,14 @@ test("a lost opportunity records why and cancels its work", async ({ as }) => {
   await page.goto(`/sales/new?client=${client}`);
   await field(page, "name").fill(`Cross-sell umbrella ${T}`);
   await field(page, "kind").selectOption("cross_sell");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("button", { name: "Create opportunity", exact: true }).click();
   await expectFlash(page, "Opportunity created");
   const opp = idFrom(page.url(), "sales");
   await field(page, "stage").selectOption("lost");
   await field(page, "lost_reason").fill("Price");
-  await page.getByRole("button", { name: "Update" }).click();
-  await expectFlash(page, "Stage updated");
+  // UX-049: losing a deal is its own button, confirmed, and the message names the work it cancelled.
+  await page.getByRole("button", { name: "Mark lost" }).click();
+  await expectFlash(page, "Marked lost.");
   await expect(page.getByText("Lost reason")).toBeVisible();
   await expect(page.getByText("Price", { exact: true })).toBeVisible();
   expect(val(`select count(*) from activities where opportunity_id = ${opp} and status in ('open','waiting')`)).toBe("0");
@@ -134,7 +136,7 @@ test("an opportunity needs a client and a name", async ({ as }) => {
   const page = await as("rcallahan");
   await page.goto("/sales/new");
   await field(page, "name").fill("No client chosen");
-  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await page.getByRole("button", { name: "Create opportunity", exact: true }).click();
   // The browser's required check stops it before it leaves the page.
   await expect(page).toHaveURL(/\/sales\/new/);
   await expect(page.getByRole("status")).toHaveCount(0);

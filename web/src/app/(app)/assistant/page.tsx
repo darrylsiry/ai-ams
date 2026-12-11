@@ -18,7 +18,7 @@ function suggestionsFor(u: User): string[] {
 /** Ask anything about the agency's work; Claude answers from the app's data, with links, limited to what this role can see. */
 export default async function AssistantPage({ searchParams }: { searchParams: Promise<{ q?: string | string[] }> }) {
   const [user, sp, allowed] = await Promise.all([currentUser(), searchParams, getSetting("ai_assists", DEFAULTS.ai_assists)]);
-  const off = !assistantConfigured() ? "The AI Assistant isn't set up on this server yet: it needs an Anthropic API key (ANTHROPIC_API_KEY). Everything else in the app works without it."
+  const off = !assistantConfigured() ? "The AI Assistant isn't set up yet: ask your administrator (Admin › System status). Everything else in the app works without it."
     : allowed.assistant === false ? "An administrator has turned the AI Assistant off in Admin > Settings." : undefined;
   const q = typeof sp.q === "string" ? sp.q.trim().slice(0, 4000) : undefined;
   return (

@@ -61,6 +61,7 @@ export type TaskRow = QueueTask & {
   description: string | null; owner_id: number | null; owner_name: string | null; client_id: number | null;
   client_name: string | null; client_code: string | null; policy_id: number | null; policy_number: string | null;
   code_label: string; email_id: number | null; claim_id: number | null; certificate_id: number | null;
+  policy_cancel_date: string | null; policy_binder_expires: string | null; opportunity_id: number | null;
 };
 
 const PER_ROW_PREMIUM = `(SELECT coalesce(sum(p2.premium),0)::float FROM policies p2
@@ -70,7 +71,8 @@ const TASK_SELECT = `
   SELECT a.id, a.code, ac.label AS code_label, ac.category, ac.sla_hours, a.subject, a.description, a.status, a.priority,
          a.due_date, a.follow_up_date, a.waiting_on, a.snoozed_until, a.source, a.created_at, a.owner_id,
          u.full_name AS owner_name, a.client_id, c.name AS client_name, c.code AS client_code, a.policy_id,
-         p.policy_number, p.expiration_date AS policy_expiration, a.email_id, a.claim_id, a.certificate_id,
+         p.policy_number, p.expiration_date AS policy_expiration, p.cancel_date AS policy_cancel_date, p.binder_expires AS policy_binder_expires,
+         a.email_id, a.claim_id, a.certificate_id, a.opportunity_id,
          ${PER_ROW_PREMIUM}
     FROM activities a
     JOIN activity_codes ac ON ac.code = a.code
@@ -248,6 +250,29 @@ export async function reassignTask(id: number, user: User, ownerId: number) {
     await audit({ actor: user.username, action: "activity.reassigned", entityType: "activity", entityId: id,
       summary: `Reassigned "${t.subject}" to ${to?.full_name}`, before: { owner_id: t.owner_id }, after: { owner_id: ownerId } }, c);
   });
+}
+
+/**
+ * A task's type changed (a misread email, say): its checklist and due date follow the new type (UX-056).
+ * An untouched checklist is replaced; one with ticks keeps them and gains the new type's steps.
+ * The due date is the new type's turnaround from when the work arrived, never in the past.
+ */
+export async function retypeTask(id: number, code: string, user: User, subject?: string, on?: Queryable): Promise<{ label: string; due: string }> {
+  const run = async (c: Queryable) => {
+    const t = await one<{ checklist: { label: string; done: boolean }[]; created_at: Date; client_id: number | null }>("SELECT checklist, created_at, client_id FROM activities WHERE id = $1 FOR UPDATE", [id], c);
+    const ac = await one<ActivityCode>("SELECT * FROM activity_codes WHERE code = $1", [code], c);
+    if (!t || !ac) throw new Error("That task type doesn't exist.");
+    const fresh = (ac.checklist ?? []).map((label) => ({ label, done: false }));
+    const old = t.checklist ?? [];
+    const checklist = old.some((x) => x.done) ? [...old, ...fresh.filter((n) => !old.some((x) => x.label === n.label))] : fresh;
+    const arrived = new Date(t.created_at).toISOString().slice(0, 10);
+    const due = [addDays(arrived, ac.default_due_days), todayISO()].sort().at(-1)!;
+    await c.query("UPDATE activities SET code = $2, priority = $3, subject = coalesce(nullif($4,''), subject), checklist = $5, due_date = $6, updated_at = now() WHERE id = $1",
+      [id, code, ac.default_priority, subject ?? "", JSON.stringify(checklist), due]);
+    await note(id, t.client_id, user.id, `Type changed to ${ac.label}, due ${whenDate(due)}`, "system", c);
+    return { label: ac.label, due };
+  };
+  return on ? run(on) : tx(run);
 }
 
 export async function updateTask(id: number, user: User, f: { priority?: string; dueDate?: string; subject?: string; clientId?: number | null; policyId?: number | null }) {

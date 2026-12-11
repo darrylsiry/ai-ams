@@ -10,7 +10,7 @@ export default async function Search({ searchParams }: { searchParams: Promise<{
   const term = ((await searchParams).q ?? "").trim();
   if (!term) return <div><PageHeader title="Search" /><Empty>Type a client, contact, policy number, claim, certificate, phone or email in the box above.</Empty></div>;
   const digits = term.replace(/\D/g, "");
-  const [clients, contacts, policies, claims, certs, emails, tasks] = await Promise.all([
+  const [clients, contacts, policies, claims, certs, emails, tasks, opps] = await Promise.all([
     q<{ id: number; name: string; code: string; status: string; city: string | null }>(`SELECT id, name, code, status, city FROM clients WHERE name ILIKE '%' || $1 || '%' OR code ILIKE '%' || $1 || '%' OR email ILIKE '%' || $1 || '%'
       OR ($2 <> '' AND length($2) >= 4 AND regexp_replace(coalesce(phone,''), '\\D', '', 'g') LIKE '%' || $2 || '%') ORDER BY status = 'insured' DESC, name LIMIT 20`, [term, digits]),
     q<{ client_id: number; client: string; name: string; email: string | null; title: string | null }>(`SELECT ct.client_id, c.name AS client, ct.first_name || ' ' || ct.last_name AS name, ct.email, ct.title FROM contacts ct JOIN clients c ON c.id = ct.client_id
@@ -22,8 +22,11 @@ export default async function Search({ searchParams }: { searchParams: Promise<{
       WHERE ce.cert_number ILIKE '%' || $1 || '%' OR oi.name ILIKE '%' || $1 || '%' ORDER BY ce.issued_at DESC LIMIT 10`, [term]),
     q<{ id: number; subject: string; from_addr: string; received_at: Date }>(`SELECT id, subject, coalesce(original_from_addr, from_addr) AS from_addr, received_at FROM emails WHERE subject ILIKE '%' || $1 || '%' OR from_addr ILIKE '%' || $1 || '%' OR original_from_addr ILIKE '%' || $1 || '%' ORDER BY received_at DESC LIMIT 10`, [term]),
     q<{ id: number; subject: string; status: string }>(`SELECT id, subject, status FROM activities WHERE subject ILIKE '%' || $1 || '%' ORDER BY (status IN ('open','waiting')) DESC, created_at DESC LIMIT 10`, [term]),
+    // Opportunities by their name or their client's, open ones first (UX-047).
+    q<{ id: number; name: string; stage: string; client: string }>(`SELECT o.id, o.name, o.stage, c.name AS client FROM opportunities o JOIN clients c ON c.id = o.client_id
+      WHERE o.name ILIKE '%' || $1 || '%' OR c.name ILIKE '%' || $1 || '%' ORDER BY (o.stage IN ('won','lost')), o.id DESC LIMIT 10`, [term]),
   ]);
-  const total = clients.length + contacts.length + policies.length + claims.length + certs.length + emails.length + tasks.length;
+  const total = clients.length + contacts.length + policies.length + claims.length + certs.length + emails.length + tasks.length + opps.length;
   const Section = ({ title, n, children }: { title: string; n: number; children: React.ReactNode }) => n ? <Card title={`${title} · ${n}`}><ul className="divide-y divide-slate-100">{children}</ul></Card> : null;
   return (
     <div>
@@ -36,6 +39,7 @@ export default async function Search({ searchParams }: { searchParams: Promise<{
         <Section title="Claims" n={claims.length}>{claims.map((c) => <li key={c.id} className="px-4 py-2 text-sm"><Link href={`/claims/${c.id}`} className={cls.link}>{c.claim_number}</Link> <span className="text-xs text-slate-500">{c.client} · {c.carrier_claim_number} · {c.status}</span></li>)}</Section>
         <Section title="Certificates" n={certs.length}>{certs.map((c) => <li key={c.id} className="flex items-center justify-between gap-2 px-4 py-2 text-sm"><span><Link href={`/certificates/${c.id}`} className={cls.link}>{c.cert_number}</Link> <span className="text-xs text-slate-500">{c.client} → {c.holder}</span></span><Status s={c.status} /></li>)}</Section>
         <Section title="Email" n={emails.length}>{emails.map((e) => <li key={e.id} className="px-4 py-2 text-sm"><Link href={`/inbox/${e.id}`} className={cls.link}>{e.subject}</Link> <span className="text-xs text-slate-500">{e.from_addr} · {whenShort(e.received_at)}</span></li>)}</Section>
+        <Section title="Opportunities" n={opps.length}>{opps.map((o) => <li key={o.id} className="flex items-center justify-between gap-2 px-4 py-2 text-sm"><span><Link href={`/sales/${o.id}`} className={cls.link}>{o.name}</Link> <span className="text-xs text-slate-500">{o.client}</span></span><Status s={o.stage} /></li>)}</Section>
         <Section title="Tasks" n={tasks.length}>{tasks.map((t) => <li key={t.id} className="flex justify-between px-4 py-2 text-sm"><Link href={`/tasks/${t.id}`} className={cls.link}>{t.subject}</Link><Status s={t.status} /></li>)}</Section>
       </div>
     </div>

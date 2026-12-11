@@ -1,7 +1,7 @@
 import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import { certificateWatermark, policiesNotInForce } from "./certificates";
 import { one, q, type Queryable } from "./db";
-import { money, todayISO } from "./format";
+import { money, todayISO, usDate } from "./format";
 import { lobLabel } from "./ref";
 
 // Generated documents, rendered on demand from the record (DOC-12): declarations summary, certificate
@@ -58,7 +58,15 @@ class Doc {
     this.y -= h;
   }
   rule() { this.ensure(8); this.page.drawLine({ start: { x: 50, y: this.y + 4 }, end: { x: 562, y: this.y + 4 }, thickness: 0.6, color: rgb(0.8, 0.82, 0.86) }); this.y -= 8; }
-  row(cols: { t: string; x: number; bold?: boolean }[], size = 9) { this.ensure(size + 4); for (const c of cols) this.page.drawText(clean(c.t).slice(0, 80), { x: c.x, y: this.y, size, font: c.bold ? this.bold : this.font, color: rgb(0.1, 0.12, 0.16) }); this.y -= size + 5; }
+  /**
+   * A row of columns placed at x. Each column runs to the next one (the last to the margin) and wraps
+   * inside that width rather than being cut; right: true sets money flush right at its column's edge (UX-065).
+   */
+  row(cols: { t: string; x: number; bold?: boolean; right?: boolean }[], size = 9) {
+    const sorted = [...cols].sort((a, b) => a.x - b.x);
+    this.cells(sorted.map((c, i) => ({ ...c, w: (sorted[i + 1]?.x ?? 562) - c.x - (sorted[i + 1] ? 8 : 0) })), size);
+    this.y -= 2;
+  }
   header(a: Agency, title: string, sub?: string) {
     this.page.drawRectangle({ x: 0, y: 742, width: 612, height: 50, color: rgb(0.06, 0.09, 0.16) });
     this.page.drawText(clean(a.name), { x: 50, y: 768, size: 14, font: this.bold, color: rgb(1, 1, 1) });
@@ -89,14 +97,14 @@ export async function decPage(policyId: number): Promise<Buffer> {
     q<{ name: string; role: string; loan_number: string | null }>("SELECT oi.name, ai.role, ai.loan_number FROM additional_interests ai JOIN other_interests oi ON oi.id = ai.interest_id WHERE ai.policy_id = $1", [policyId]),
     q<{ form_number: string; edition: string | null; description: string | null }>("SELECT form_number, edition, description FROM policy_forms WHERE policy_id = $1", [policyId])]);
   const d = await Doc.create();
-  d.header(a, `${lobLabel(p.lob)} — Declarations summary`, `Policy ${p.policy_number} · prepared ${todayISO()} from the agency record`);
+  d.header(a, `${lobLabel(p.lob)} — Declarations summary`, `Policy ${p.policy_number} · prepared ${usDate(todayISO())} from the agency record`);
   d.row([{ t: "Named insured", x: 50, bold: true }, { t: "Carrier", x: 320, bold: true }]);
   d.row([{ t: p.client_name, x: 50 }, { t: `${p.carrier}${p.naic ? ` (NAIC ${p.naic})` : ""}${p.is_admitted ? "" : " - non-admitted"}`, x: 320 }]);
-  d.row([{ t: [p.address1, `${p.city ?? ""}, ${p.state ?? ""} ${p.zip ?? ""}`].filter(Boolean).join(", "), x: 50 }, { t: `Term ${p.effective_date} to ${p.expiration_date} (12:01 AM)`, x: 320 }]);
+  d.row([{ t: [p.address1, `${p.city ?? ""}, ${p.state ?? ""} ${p.zip ?? ""}`].filter(Boolean).join(", "), x: 50 }, { t: `Term ${usDate(p.effective_date)} to ${usDate(p.expiration_date)} (12:01 AM)`, x: 320 }]);
   d.row([{ t: `Total premium ${money(p.premium, true)} · ${p.bill_mode === "agency" ? "billed by agency" : "billed by carrier"}`, x: 50 }]);
   d.y -= 6; d.text("Coverages", { bold: true, size: 11 }); d.rule();
-  d.row([{ t: "Coverage", x: 50, bold: true }, { t: "Limit", x: 300, bold: true }, { t: "Deductible", x: 440, bold: true }, { t: "Premium", x: 520, bold: true }]);
-  for (const c of covs) d.row([{ t: c.description, x: 50 }, { t: c.limit_text ?? "", x: 300 }, { t: c.deductible_text ?? "", x: 440 }, { t: c.premium ? money(c.premium) : "", x: 520 }]);
+  d.row([{ t: "Coverage", x: 50, bold: true }, { t: "Limit", x: 300, bold: true }, { t: "Deductible", x: 440, bold: true }, { t: "Premium", x: 500, bold: true, right: true }]);
+  for (const c of covs) d.row([{ t: c.description, x: 50 }, { t: c.limit_text ?? "", x: 300 }, { t: c.deductible_text ?? "", x: 440 }, { t: c.premium ? money(c.premium) : "", x: 500, right: true }]);
   if (items.length) { d.y -= 6; d.text("Scheduled items", { bold: true, size: 11 }); d.rule(); for (const i of items) d.row([{ t: i.kind.replace("_", " "), x: 50 }, { t: i.label, x: 140 }]); }
   if (ints.length) { d.y -= 6; d.text("Additional interests", { bold: true, size: 11 }); d.rule(); for (const i of ints) d.row([{ t: i.role, x: 50 }, { t: i.name, x: 140 }, { t: i.loan_number ? `Loan ${i.loan_number}` : "", x: 440 }]); }
   if (forms.length) { d.y -= 6; d.text("Forms and endorsements", { bold: true, size: 11 }); d.rule(); for (const f of forms) d.row([{ t: `${f.form_number} ${f.edition ?? ""}`, x: 50 }, { t: f.description ?? "", x: 160 }]); }
@@ -104,7 +112,7 @@ export async function decPage(policyId: number): Promise<Buffer> {
   return d.bytes();
 }
 
-const shortDate = (d: string) => { const [y, m, day] = d.split("-"); return `${m}/${day}/${y}`; };
+const shortDate = (d: string) => usDate(d);
 
 export async function certificate(certId: number, on?: Queryable): Promise<Buffer> {
   const ce = await one<{ cert_number: string; client_id: number; client_name: string; address1: string | null; city: string | null; state: string | null; zip: string | null; holder: string | null;
@@ -118,7 +126,7 @@ export async function certificate(certId: number, on?: Queryable): Promise<Buffe
   const covs = await q<{ policy_id: number; description: string; limit_text: string | null }>("SELECT policy_id, description, limit_text FROM coverages WHERE policy_id = ANY($1) ORDER BY id", [pols.map((p) => p.id)], on);
   const a = await agency(on);
   const d = await Doc.create();
-  d.header(a, "Certificate of Liability Insurance", `${ce.cert_number} · issued ${ce.issued_at ? todayISO(new Date(ce.issued_at)) : "(draft)"}${ce.status !== "issued" ? ` · ${ce.status.toUpperCase()}` : ""}`);
+  d.header(a, "Certificate of Liability Insurance", `${ce.cert_number} · issued ${ce.issued_at ? usDate(todayISO(new Date(ce.issued_at))) : "(draft)"}${ce.status !== "issued" ? ` · ${ce.status.toUpperCase()}` : ""}`);
   const lapsed = ce.status === "issued" ? await policiesNotInForce(certId, on) : [];
   if (lapsed.length) { d.wrap(`COVERAGE NO LONGER IN FORCE: ${lapsed.join(", ")}`, { bold: true, size: 10 }); d.y -= 2; }
   d.wrap("This certificate is issued as a matter of information only and confers no rights upon the certificate holder. It does not amend, extend or alter the coverage afforded by the policies below.", { size: 8 });
@@ -186,7 +194,7 @@ export async function idCards(policyId: number): Promise<Buffer> {
     d.text(`${p.state ?? ""} AUTOMOBILE INSURANCE IDENTIFICATION CARD`, { x: 60, size: 9, bold: true });
     d.text(`Company: ${p.carrier}${p.naic ? ` (NAIC ${p.naic})` : ""}`, { x: 60, size: 9 });
     d.text(`Policy: ${p.policy_number}`, { x: 60, size: 9 });
-    d.text(`Effective ${p.effective_date}  Expires ${p.expiration_date}`, { x: 60, size: 9 });
+    d.text(`Effective ${usDate(p.effective_date)}  Expires ${usDate(p.expiration_date)}`, { x: 60, size: 9 });
     d.text(`Vehicle: ${v.label}`, { x: 60, size: 9 });
     d.text(`VIN: ${v.data?.vin ?? "-"}`, { x: 60, size: 9 });
     d.text(`Insured: ${p.client_name}`, { x: 60, size: 9 });
@@ -205,14 +213,16 @@ export async function invoice(invoiceId: number): Promise<Buffer> {
   const paid = await one<{ p: string }>("SELECT coalesce(sum(ra.amount),0)::text AS p FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = $1 AND r.status = 'finalized'", [invoiceId]);
   const a = await agency();
   const d = await Doc.create();
-  d.header(a, `Invoice ${i.invoice_number}`, `Issued ${i.issue_date} · due ${i.due_date} · ${i.status.toUpperCase()}`);
+  const balance = Math.round((Number(i.total) - Number(paid?.p ?? 0)) * 100) / 100;
+  const standing = i.status === "void" ? "VOID" : balance > 0 ? `Amount due ${money(balance, true)} by ${usDate(i.due_date)}` : balance < 0 ? `Credit ${money(-balance, true)}` : "Paid in full";
+  d.header(a, `Invoice ${i.invoice_number}`, `Issued ${usDate(i.issue_date)} · ${standing}`);
   d.text("Bill to", { bold: true }); d.text(i.client_name); d.text([i.address1, `${i.city ?? ""}, ${i.state ?? ""} ${i.zip ?? ""}`].filter(Boolean).join(", "));
   d.y -= 6; d.text(`${i.memo ?? ""}${i.policy_number ? ` · policy ${i.policy_number}` : ""}`, { size: 9 }); d.rule();
-  for (const l of lines) d.row([{ t: l.description, x: 50 }, { t: money(l.amount, true), x: 480 }], 10);
+  for (const l of lines) d.row([{ t: l.description, x: 50 }, { t: money(l.amount, true), x: 460, right: true }], 10);
   d.rule();
-  d.row([{ t: "Total", x: 50, bold: true }, { t: money(i.total, true), x: 480, bold: true }], 10);
-  d.row([{ t: "Paid", x: 50 }, { t: money(paid?.p, true), x: 480 }], 10);
-  d.row([{ t: "Balance due", x: 50, bold: true }, { t: money(Number(i.total) - Number(paid?.p ?? 0), true), x: 480, bold: true }], 11);
+  d.row([{ t: "Total", x: 50, bold: true }, { t: money(i.total, true), x: 460, bold: true, right: true }], 10);
+  d.row([{ t: "Paid", x: 50 }, { t: money(paid?.p, true), x: 460, right: true }], 10);
+  d.row([{ t: balance < 0 ? "Credit" : "Balance due", x: 50, bold: true }, { t: money(Math.abs(balance), true), x: 460, bold: true, right: true }], 11);
   d.y -= 12; d.wrap(`Make checks payable to ${a.name} Premium Trust Account. Please include the invoice number.`, { size: 9 });
   d.footer("Premium is held in a segregated fiduciary trust account");
   return d.bytes();
@@ -226,12 +236,12 @@ export async function generic(title: string, clientId: number | null, policyId: 
   d.header(a, title, [c?.name, p?.policy_number].filter(Boolean).join(" · "));
   if (kind === "application" && p) {
     d.text("Application summary", { bold: true, size: 11 }); d.rule();
-    d.wrap(`Applicant ${p.client_name} applied for ${lobLabel(p.lob)} coverage with ${p.carrier}, effective ${p.effective_date}. Premium ${money(p.premium)}. Signed electronically by the applicant.`);
+    d.wrap(`Applicant ${p.client_name} applied for ${lobLabel(p.lob)} coverage with ${p.carrier}, effective ${usDate(p.effective_date)}. Premium ${money(p.premium)}. Signed electronically by the applicant.`);
   } else if (kind === "loss_run") {
     const claims = clientId ? await q<{ claim_number: string; loss_date: string; kind: string; status: string }>("SELECT claim_number, loss_date, kind, status FROM claims WHERE client_id = $1 ORDER BY loss_date", [clientId]) : [];
     d.text("Loss history (as reported to the agency)", { bold: true, size: 11 }); d.rule();
     if (!claims.length) d.text("No losses reported in the period.");
-    for (const cl of claims) d.row([{ t: cl.claim_number, x: 50 }, { t: cl.loss_date, x: 160 }, { t: cl.kind, x: 240 }, { t: cl.status, x: 500 }]);
+    for (const cl of claims) d.row([{ t: cl.claim_number, x: 50 }, { t: usDate(cl.loss_date), x: 160 }, { t: cl.kind, x: 240 }, { t: cl.status, x: 500 }]);
   } else {
     d.wrap("Sample attachment generated for demonstration data. Uploaded files are stored and returned exactly as received.");
   }

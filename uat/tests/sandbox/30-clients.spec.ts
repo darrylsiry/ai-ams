@@ -284,10 +284,13 @@ test("a principal merges a duplicate; an account manager can't", async ({ as }) 
   expect(sql(`select status, inactive_reason from clients where id = ${drop}`)[0]).toEqual(["inactive", `Merged into ${keep}`]);
 });
 
-test("account Q&A says plainly that it needs Claude when AI is off", async ({ as }) => {
+test("account Q&A isn't offered when AI is off", async ({ as }) => {
+  // UX-064: a box that can't be used isn't shown, and no setup variable names reach staff (UX-067).
   const id = need("bizClient");
   const page = await as("mrivera");
   await page.goto(`/clients/${id}`);
-  await expect(page.getByText(/Account Q&A uses Claude: set ANTHROPIC_API_KEY/)).toBeVisible();
-  await expect(field(page, "question")).toBeDisabled();
+  await expect(page.locator("h1")).toBeVisible();
+  await expect(page.getByText("Ask about this account")).toHaveCount(0);
+  await expect(page.locator('[name="question"]')).toHaveCount(0);
+  await expect(page.getByText(/ANTHROPIC_API_KEY/)).toHaveCount(0);
 });

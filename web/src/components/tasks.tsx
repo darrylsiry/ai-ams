@@ -1,8 +1,8 @@
 import Link from "next/link";
-import { completeAction, resumeAction, snoozeAction, waitingAction } from "@/app/(app)/tasks/actions";
+import { completeAction, resumeAction, snoozeAction, takeBackAction, waitingAction } from "@/app/(app)/tasks/actions";
 import { one } from "@/lib/db";
-import { daysBetween, todayISO } from "@/lib/format";
-import type { Scored } from "@/lib/priority";
+import { addDays, daysBetween, todayISO, whenDate } from "@/lib/format";
+import { coverageDeadline, lastSnoozeDay, type Scored } from "@/lib/priority";
 import { currentUser, mayActOn } from "@/lib/user";
 import type { TaskRow } from "@/lib/work";
 import { Submit } from "./submit";
@@ -21,33 +21,51 @@ export function DueLabel({ due, chase }: { due: string; chase?: boolean }) {
  * names it, read from the database rather than the URL, and offers the way back (UX-006). The server
  * action checks permission again; this only decides whether to offer it.
  */
-export async function TaskFlash({ msg, error, undo }: { msg?: string; error?: string; undo?: string }) {
+export async function TaskFlash({ msg, error, undo, follow, given }: { msg?: string; error?: string; undo?: string; follow?: string; given?: string }) {
+  // A task just handed to someone else: the message names them, and Undo takes it back (UX-066).
+  if (!error && given && /^\d+$/.test(given)) return (
+    <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800 ring-1 ring-emerald-200">
+      <span className="min-w-0">{msg}</span>
+      <form action={takeBackAction}><input type="hidden" name="id" value={given} /><Submit className="font-medium underline" pending="Taking it back…">Undo</Submit></form>
+    </div>
+  );
   const id = !error && undo && /^\d+$/.test(undo) ? Number(undo) : null;
   const t = id ? await one<{ subject: string; status: string; owner_id: number | null }>("SELECT subject, status, owner_id FROM activities WHERE id = $1", [id]) : null;
   if (!t || t.status !== "done" || !mayActOn(await currentUser(), t.owner_id)) return <Flash msg={msg} error={error} />;
   return (
     <div role="status" className="mb-4 flex flex-wrap items-center gap-x-3 rounded-md bg-emerald-50 px-3 py-2 text-sm text-emerald-800 ring-1 ring-emerald-200">
-      <span className="min-w-0">Completed “{t.subject}”.</span>
-      <form action={resumeAction}><input type="hidden" name="id" value={id!} /><Submit className="font-medium underline" pending="Undoing…">Undo</Submit></form>
+      <span className="min-w-0">Completed “{t.subject}”.{msg && msg !== "Task completed" ? ` ${msg}` : ""}</span>
+      <form action={resumeAction}><input type="hidden" name="id" value={id!} />{follow && /^\d+$/.test(follow) && <input type="hidden" name="follow" value={follow} />}<Submit className="font-medium underline" pending="Undoing…">Undo</Submit></form>
     </div>
   );
 }
 
-/** Quick actions: Done (optional outcome), Snooze, Waiting. Plain forms; no client JavaScript needed. */
-export function QuickActions({ id, subject }: { id: number; subject: string }) {
+/** The snooze choices, each marked unavailable when it would hide coverage-risk work past its deadline (UX-044). */
+export function snoozeChoices(deadline: string | null, today = todayISO()) {
+  const last = deadline ? lastSnoozeDay(deadline) : null;
+  return ([["1", "Tomorrow"], ["3", "3 days"], ["7", "Next week"]] as const).map(([d, label]) => ({ d, label, blocked: !!last && addDays(today, Number(d)) > last }));
+}
+
+/**
+ * Quick actions: Done (optional outcome), Snooze, Waiting. Plain forms; no client JavaScript needed.
+ * Coverage-risk work (`deadline` set) is resolved on its own screen, not ticked off, and can't be snoozed past it (UX-044).
+ */
+export function QuickActions({ id, subject, deadline = null }: { id: number; subject: string; deadline?: string | null }) {
+  const btn = "inline-flex min-h-10 items-center rounded border px-2 py-1 text-xs sm:min-h-0";
   return (
     <div className="flex shrink-0 items-center gap-1">
+      {deadline ? <Link href={`/tasks/${id}`} className={`${btn} border-rose-200 bg-rose-50 font-medium text-rose-800 hover:bg-rose-100`} aria-label={`Resolve: ${subject}`}>Resolve →</Link> : (
       <form action={completeAction}><input type="hidden" name="id" value={id} />
-        <Submit pending="Saving…" className="rounded border border-emerald-200 bg-emerald-50 px-2 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60">✓ Done</Submit>
-      </form>
+        <Submit pending="Saving…" className={`${btn} border-emerald-200 bg-emerald-50 font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-60`}>✓ Done</Submit>
+      </form>)}
       <details className="relative">
-        <summary className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-600 hover:bg-slate-50" aria-label={`Snooze or wait: ${subject}`}>⏱ Later</summary>
+        <summary className={`${btn} cursor-pointer list-none border-slate-200 bg-white text-slate-600 hover:bg-slate-50`} aria-label={`Snooze or wait: ${subject}`}>⏱ Later</summary>
         <div className="absolute right-0 z-20 mt-1 w-56 rounded-md border border-slate-200 bg-white p-2 text-xs shadow-lg">
           <div className="mb-1 font-medium text-slate-500">Snooze until</div>
           <div className="mb-2 flex flex-wrap gap-1">
-            {[["1", "Tomorrow"], ["3", "3 days"], ["7", "Next week"]].map(([d, l]) => (
-              <form key={d} action={snoozeAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="days" value={d} /><button className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50">{l}</button></form>
-            ))}
+            {snoozeChoices(deadline).map(({ d, label, blocked }) => blocked
+              ? <span key={d} className="rounded border border-dashed border-slate-200 px-2 py-1 text-slate-500" title={`Coverage deadline ${whenDate(deadline!)}`}>{label}: after {whenDate(deadline!)}</span>
+              : <form key={d} action={snoozeAction}><input type="hidden" name="id" value={id} /><input type="hidden" name="days" value={d} /><button className="rounded border border-slate-200 px-2 py-1 hover:bg-slate-50">{label}</button></form>)}
           </div>
           <div className="mb-1 font-medium text-slate-500">Waiting on</div>
           <div className="flex flex-wrap gap-1">
@@ -81,7 +99,23 @@ export function TaskLine({ t, showOwner = false, showReasons = true, actions = t
         {showReasons && "reasons" in t && t.reasons && <div className="mt-1.5"><Reasons reasons={t.reasons} /></div>}
       </div>
       {"score" in t && t.score != null && <span className="mt-0.5 hidden whitespace-nowrap text-right text-[11px] tabular-nums text-slate-500 sm:block">score <span title="Priority score: higher comes first">{t.score}</span></span>}
-      {actions && <QuickActions id={t.id} subject={t.subject} />}
+      {actions && <QuickActions id={t.id} subject={t.subject} deadline={coverageDeadline(t, todayISO())} />}
     </li>
+  );
+}
+
+/**
+ * On a page opened from a task's shortcut: the way back to the task, and what saving here does to it (UX-051).
+ * `closes` is false where saving leaves the task open (a pending endorsement waits on the carrier, say).
+ */
+export async function WorkingOn({ task, closes = true }: { task?: string | null; closes?: boolean }) {
+  if (!task || !/^\d+$/.test(task)) return null;
+  const t = await one<{ id: number; subject: string; status: string }>("SELECT id, subject, status FROM activities WHERE id = $1", [Number(task)]);
+  if (!t || (t.status !== "open" && t.status !== "waiting")) return null;
+  return (
+    <div className="mb-4 flex flex-wrap items-center gap-x-2 rounded-md bg-indigo-50 px-3 py-2 text-sm text-indigo-900 ring-1 ring-indigo-200">
+      <Link href={`/tasks/${t.id}`} className="font-medium underline">← Working on: {t.subject}</Link>
+      {closes && <span className="text-indigo-800">· Saving closes this task</span>}
+    </div>
   );
 }

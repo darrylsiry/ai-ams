@@ -2,6 +2,7 @@ import { Pager } from "@/components/pager";
 import { pageOf, paging } from "@/lib/paging";
 import { qs } from "@/lib/url";
 import Link from "next/link";
+import { daysLeft } from "@/lib/priority";
 import { notFound } from "next/navigation";
 import { addItemAction, askAction, deleteContactAction, removeItemAction, saveContactAction, setClientStatusAction } from "../actions";
 import { noteAction } from "../../tasks/actions";
@@ -14,7 +15,7 @@ import { TaskLine } from "@/components/tasks";
 import { Card, Empty, Field, Flash, KV, PageHeader, Pill, Stat, Status, Table, Tabs, cls } from "@/components/ui";
 import { aiEnabled } from "@/lib/ai";
 import { one, q } from "@/lib/db";
-import { daysBetween, money, refundConfirm, todayISO, whenDate, whenShort } from "@/lib/format";
+import { daysBetween, money, refundConfirm, todayISO, usDate, whenDate, whenShort } from "@/lib/format";
 import { HIDDEN, itemDetails } from "@/lib/redact";
 import { DOC_FOLDERS, lobLabel, POLICY_STATUS_LABEL } from "@/lib/ref";
 import { can, currentUser } from "@/lib/user";
@@ -44,8 +45,9 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
   const tab = sp.tab ?? "overview";
   const today = todayISO();
   const [counts, policies] = await Promise.all([
-    one<{ tasks: number; claims: number; certs: number; contacts: number; docs: number; emails: number; items: number; ar: string; invoices: number }>(
+    one<{ tasks: number; claims: number; certs: number; contacts: number; docs: number; emails: number; items: number; ar: string; invoices: number; opps: number }>(
       `SELECT (SELECT count(*)::int FROM activities WHERE client_id = $1 AND status IN ('open','waiting')) AS tasks,
+              (SELECT count(*)::int FROM opportunities WHERE client_id = $1) AS opps,
               (SELECT count(*)::int FROM claims WHERE client_id = $1) AS claims,
               (SELECT count(*)::int FROM certificates WHERE client_id = $1) AS certs,
               (SELECT count(*)::int FROM contacts WHERE client_id = $1) AS contacts,
@@ -62,7 +64,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
   const inForce = policies.filter((p) => ["active", "bound", "pending_cancel"].includes(p.status));
   const premium = inForce.reduce((s, p) => s + Number(p.premium), 0);
   const tabs = [
-    { key: "overview", label: "Overview" }, { key: "policies", label: "Policies", count: policies.length }, { key: "activity", label: "Activity", count: counts!.tasks },
+    { key: "overview", label: "Overview" }, { key: "policies", label: "Policies", count: policies.length }, ...(counts!.opps ? [{ key: "opportunities", label: "Opportunities", count: counts!.opps }] : []), { key: "activity", label: "Activity", count: counts!.tasks },
     { key: "contacts", label: "Contacts", count: counts!.contacts }, { key: "schedules", label: "Schedules", count: counts!.items }, { key: "certificates", label: "Certificates", count: counts!.certs },
     { key: "claims", label: "Claims", count: counts!.claims }, { key: "billing", label: "Billing", count: counts!.invoices }, { key: "documents", label: "Documents", count: counts!.docs }, { key: "emails", label: "Email", count: counts!.emails },
   ].map((t) => ({ ...t, href: `/clients/${id}?tab=${t.key}` }));
@@ -100,23 +102,23 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                     return <tr key={p.id} className="hover:bg-slate-50/70">
                       <td className={cls.td}><Link href={`/policies/${p.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{p.policy_number}</Link> {p.status !== "active" && <Status s={p.status} />}</td>
                       <td className={cls.td}>{lobLabel(p.lob)}</td><td className={`${cls.td} text-xs`}>{p.carrier}</td>
-                      <td className={`${cls.td} text-xs tabular-nums`}>{p.effective_date} → {p.expiration_date}</td>
-                      <td className={cls.num}>{money(p.premium)}{p.bill_mode === "agency" && <div className="text-[11px] text-slate-400">agency bill</div>}</td>
-                      <td className={cls.td}>{left <= 120 ? <span className="flex items-center gap-1"><span className={`text-xs tabular-nums ${left <= 30 ? "text-rose-600" : "text-slate-500"}`}>{left}d</span><Status s={p.renewal_stage} /></span> : <span className="text-xs text-slate-400">{left}d</span>}</td>
+                      <td className={`${cls.td} text-xs tabular-nums`}>{usDate(p.effective_date)} → {usDate(p.expiration_date)}</td>
+                      <td className={cls.num}>{money(p.premium)}{p.bill_mode === "agency" && <div className="text-[11px] text-slate-500">agency bill</div>}</td>
+                      <td className={cls.td}>{left <= 120 ? <span className="flex items-center gap-1"><span className={`text-xs tabular-nums ${left <= 30 ? "text-rose-600" : "text-slate-500"}`}>{daysLeft(left)}</span><Status s={p.renewal_stage} /></span> : <span className="text-xs text-slate-500">{daysLeft(left)}</span>}</td>
                     </tr>;
                   })}
                 </Table>
               )}
             </Card>
             <OpenWork clientId={id} />
-            <Card title="Ask about this account" pad>
+            {/* Not shown when it can't be used (UX-064). */}
+            {aiEnabled() && <Card title="Ask about this account" pad>
               <form action={askAction} className="flex gap-2"><input type="hidden" name="id" value={id} />
-                <input name="question" placeholder={c.kind === "business" ? "e.g. Does their GL have waiver of subrogation? When does the umbrella renew?" : "e.g. What are the auto deductibles? Is there a mortgagee on the home?"} className={cls.input} disabled={!aiEnabled()} />
+                <input name="question" aria-label="Question about this account" placeholder={c.kind === "business" ? "e.g. Does their GL have waiver of subrogation? When does the umbrella renew?" : "e.g. What are the auto deductibles? Is there a mortgagee on the home?"} className={cls.input} />
                 <Submit className={cls.btnPrimary} pending="Asking…">Ask</Submit>
               </form>
-              {!aiEnabled() && <p className="mt-2 text-xs text-slate-500">Account Q&amp;A uses Claude: set ANTHROPIC_API_KEY to turn it on.</p>}
               <AiNotes clientId={id} />
-            </Card>
+            </Card>}
           </div>
           <div className="space-y-5">
             <Card title="Details" pad action={<Link href={`/clients/${id}/edit`} className={cls.link}>Edit</Link>}>
@@ -130,7 +132,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
                   : [["Date of birth", mask(c.dob, pii)] as [string, string], ["Driver's license", mask(c.drivers_license, pii)] as [string, string]]),
                 ["Source", c.source], ["Tags", c.tags.length ? <span key="t" className="flex flex-wrap gap-1">{c.tags.map((t) => <Pill key={t}>{t}</Pill>)}</span> : "—"],
               ]} />
-              {!pii && <p className="mt-3 text-[11px] text-slate-400">Sensitive identifiers are masked for your role.</p>}
+              {!pii && <p className="mt-3 text-[11px] text-slate-500">Sensitive identifiers are masked for your role.</p>}
               {c.notes && <p className="mt-3 rounded bg-amber-50 px-2 py-1.5 text-xs text-amber-900">{c.notes}</p>}
             </Card>
             <Card title="Client experience" pad>
@@ -155,14 +157,15 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             {policies.map((p) => <tr key={p.id} className="hover:bg-slate-50/70">
               <td className={cls.td}><Link href={`/policies/${p.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{p.policy_number}</Link></td>
               <td className={cls.td}>{lobLabel(p.lob)}</td><td className={`${cls.td} text-xs`}>{p.carrier}</td><td className={cls.td}><Status s={p.status} /></td>
-              <td className={`${cls.td} text-xs tabular-nums`}>{p.effective_date} → {p.expiration_date}</td><td className={cls.num}>{money(p.premium)}</td>
+              <td className={`${cls.td} text-xs tabular-nums`}>{usDate(p.effective_date)} → {usDate(p.expiration_date)}</td><td className={cls.num}>{money(p.premium)}</td>
               <td className={`${cls.td} text-xs`}>{p.new_renewal}</td><td className={`${cls.td} text-xs`}>{p.bill_mode}</td>
             </tr>)}
           </Table>
-          <p className="px-4 py-2 text-xs text-slate-400">{POLICY_STATUS_LABEL.expired} terms stay on file with their renewal chain.</p>
+          <p className="px-4 py-2 text-xs text-slate-500">{POLICY_STATUS_LABEL.expired} terms stay on file with their renewal chain.</p>
         </Card>
       )}
 
+      {tab === "opportunities" && <OppsTab clientId={id} />}
       {tab === "activity" && <ActivityTab clientId={id} canWrite={can(user, "write")} viewer={{ id: user.id, pii: can(user, "pii") }} sp={sp} />}
       {tab === "contacts" && <ContactsTab clientId={id} pii={pii} canWrite={can(user, "write")} editId={Number(sp.edit) || null} />}
       {tab === "schedules" && <SchedulesTab clientId={id} canWrite={can(user, "write")} pii={pii} />}
@@ -279,7 +282,7 @@ async function SchedulesTab({ clientId, canWrite, pii }: { clientId: number; can
               <li key={i.id} className="flex items-start gap-3 px-4 py-2.5 text-sm">
                 <div className="min-w-0 flex-1"><div className="font-medium text-slate-800">{i.label}</div>
                   <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">{itemDetails(i.kind, i.data, pii).map(([key, v]) => <span key={key}>{key}: <span className="text-slate-700">{typeof v === "number" && v > 9999 ? money(v) : String(v)}</span></span>)}</div>
-                  {i.policies && <div className="mt-0.5 text-[11px] text-slate-400">On {i.policies}</div>}</div>
+                  {i.policies && <div className="mt-0.5 text-[11px] text-slate-500">On {i.policies}</div>}</div>
                 {canWrite && <form action={removeItemAction}><input type="hidden" name="client_id" value={clientId} /><input type="hidden" name="item_id" value={i.id} /><Submit className={cls.btnSm} confirm="Remove from the schedule?">Remove</Submit></form>}
               </li>))}</ul>
           </Card>
@@ -318,7 +321,7 @@ async function CertsTab({ clientId, sp }: { clientId: number; sp: SearchParams }
           <td className={cls.td}><Link href={`/certificates/${ce.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{ce.cert_number}</Link></td>
           <td className={cls.td}>{ce.holder ?? "—"}</td>
           <td className={cls.td}><span className="flex flex-wrap gap-1">{ce.additional_insured && <Pill>Add&apos;l insured</Pill>}{ce.waiver_of_subrogation && <Pill>Waiver</Pill>}{ce.primary_noncontributory && <Pill>Primary/NC</Pill>}</span></td>
-          <td className={`${cls.td} text-xs`}>{ce.issued_at ? whenShort(ce.issued_at) : "—"}<div className="text-slate-400">{ce.issued_by}</div></td>
+          <td className={`${cls.td} text-xs`}>{ce.issued_at ? whenShort(ce.issued_at) : "—"}<div className="text-slate-500">{ce.issued_by}</div></td>
           <td className={cls.td}><Status s={ce.status} /></td>
           <td className={`${cls.td} text-right`}><a href={`/documents/render?kind=certificate&certificate=${ce.id}`} className={cls.btnSm}>PDF</a></td>
         </tr>)}
@@ -338,7 +341,7 @@ async function ClaimsTab({ clientId, sp }: { clientId: number; sp: SearchParams 
         {pageOf(claims, at).map((cl) => <tr key={cl.id}>
           <td className={cls.td}><Link href={`/claims/${cl.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{cl.claim_number}</Link></td>
           <td className={`${cls.td} font-mono text-xs`}>{cl.carrier_claim_number ?? "—"}</td><td className={cls.td}>{cl.kind}</td>
-          <td className={`${cls.td} text-xs`}>{cl.loss_date}</td><td className={`${cls.td} font-mono text-xs`}>{cl.policy_number ?? "—"}</td>
+          <td className={`${cls.td} text-xs`}>{usDate(cl.loss_date)}</td><td className={`${cls.td} font-mono text-xs`}>{cl.policy_number ?? "—"}</td>
           <td className={`${cls.td} text-xs`}>{cl.adjuster_name ?? "—"}</td><td className={cls.td}><Status s={cl.status} /></td>
         </tr>)}
       </Table>
@@ -347,15 +350,38 @@ async function ClaimsTab({ clientId, sp }: { clientId: number; sp: SearchParams 
   );
 }
 
+/** Every deal for this client, open, won or lost, so new business keeps its place (UX-047). */
+async function OppsTab({ clientId }: { clientId: number }) {
+  const rows = await q<{ id: number; name: string; stage: string; est_premium: string | null; target_date: string | null; owner: string | null; lost_reason: string | null; closed_at: Date | null }>(
+    `SELECT o.id, o.name, o.stage, o.est_premium, o.target_date, u.full_name AS owner, o.lost_reason, o.closed_at FROM opportunities o LEFT JOIN users u ON u.id = o.owner_id
+      WHERE o.client_id = $1 ORDER BY (o.stage IN ('won','lost')), o.target_date NULLS LAST, o.id DESC`, [clientId]);
+  return (
+    <Card title="Opportunities" action={<Link href={`/sales/new?client=${clientId}`} className={cls.btnSm}>＋ Opportunity</Link>}>
+      <Table head={["Opportunity", "Stage", { label: "Est. premium", num: true }, "Target", "Owner"]} empty="No opportunities.">
+        {rows.map((o) => <tr key={o.id}><td className={cls.td}><Link href={`/sales/${o.id}`} className={cls.link}>{o.name}</Link>{o.stage === "lost" && o.lost_reason && <div className="text-xs text-slate-500">Lost: {o.lost_reason}</div>}</td>
+          <td className={cls.td}><Status s={o.stage} /></td><td className={cls.num}>{o.est_premium ? money(o.est_premium) : "—"}</td>
+          <td className={`${cls.td} text-xs`}>{o.closed_at ? `Closed ${whenDate(o.closed_at)}` : usDate(o.target_date)}</td><td className={`${cls.td} text-xs`}>{o.owner ?? "—"}</td></tr>)}
+      </Table>
+    </Card>
+  );
+}
+
 async function BillingTab({ clientId, clientName, canPost }: { clientId: number; clientName: string; canPost: boolean }) {
-  const [invoices, receipts] = await Promise.all([
+  const [invoices, receipts, applied] = await Promise.all([
     q<{ id: number; invoice_number: string; issue_date: string; due_date: string; total: string; status: string; memo: string | null; paid: string; policy_number: string | null }>(
       `SELECT i.id, i.invoice_number, i.issue_date, i.due_date, i.total, i.status, i.memo, p.policy_number,
               coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)::text AS paid
          FROM invoices i LEFT JOIN policies p ON p.id = i.policy_id WHERE i.client_id = $1 ORDER BY i.issue_date DESC`, [clientId]),
     q<{ id: number; receipt_number: string; received_date: string; amount: string; method: string; reference: string | null; status: string }>(
       "SELECT id, receipt_number, received_date, amount, method, reference, status FROM receipts WHERE client_id = $1 ORDER BY received_date DESC", [clientId]),
+    // Which receipt paid which invoice, both ways round (UX-054).
+    q<{ invoice_id: number; invoice_number: string; receipt_id: number; receipt_number: string; amount: string }>(
+      `SELECT ra.invoice_id, i.invoice_number, ra.receipt_id, r.receipt_number, ra.amount FROM receipt_applications ra
+         JOIN receipts r ON r.id = ra.receipt_id JOIN invoices i ON i.id = ra.invoice_id
+        WHERE r.client_id = $1 AND r.status = 'finalized' ORDER BY r.received_date, r.id`, [clientId]),
   ]);
+  const paidBy = new Map<number, typeof applied>(), paidFor = new Map<number, typeof applied>();
+  for (const a of applied) { paidBy.set(a.invoice_id, [...(paidBy.get(a.invoice_id) ?? []), a]); paidFor.set(a.receipt_id, [...(paidFor.get(a.receipt_id) ?? []), a]); }
   const today = todayISO();
   const balance = (i: { total: string; paid: string }) => Number(i.total) - Number(i.paid);
   const credits = invoices.filter((i) => i.status === "open" && balance(i) < 0), debits = invoices.filter((i) => ["open", "partial"].includes(i.status) && balance(i) > 0);
@@ -376,9 +402,10 @@ async function BillingTab({ clientId, clientName, canPost }: { clientId: number;
       <Card title="Agency-bill invoices" action={<span className="flex gap-2">{canPost && <Link href={`/accounting/receipts/new?client=${clientId}`} className={cls.btnSm}>Record payment</Link>}<NotInMvp id="CSH-09" label="Send payment link" variant="inline" /></span>}>
         <Table head={["Invoice", "Policy", "Issued", "Due", { label: "Total", num: true }, { label: "Balance", num: true }, "Status", ""]} empty="No agency-bill invoices. Direct-bill policies are billed by the carrier.">
           {invoices.map((i) => { const bal = Number(i.total) - Number(i.paid); return <tr key={i.id}>
-            <td className={cls.td}><span className="font-mono text-xs">{i.invoice_number}</span><div className="text-xs text-slate-400">{i.memo}</div></td>
-            <td className={`${cls.td} font-mono text-xs`}>{i.policy_number ?? "—"}</td><td className={`${cls.td} text-xs`}>{i.issue_date}</td>
-            <td className={`${cls.td} text-xs ${bal > 0 && i.due_date < today ? "font-medium text-rose-600" : ""}`}>{i.due_date}</td>
+            <td className={cls.td}><a href={`/documents/render?kind=invoice&invoice=${i.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{i.invoice_number}</a><div className="text-xs text-slate-500">{i.memo}</div>
+              {paidBy.get(i.id)?.length ? <div className="text-xs text-slate-600">Paid by {paidBy.get(i.id)!.map((a) => `${a.receipt_number} (${money(a.amount, true)})`).join(", ")}</div> : null}</td>
+            <td className={`${cls.td} font-mono text-xs`}>{i.policy_number ?? "—"}</td><td className={`${cls.td} text-xs`}>{usDate(i.issue_date)}</td>
+            <td className={`${cls.td} text-xs ${bal > 0 && i.due_date < today ? "font-medium text-rose-600" : ""}`}>{usDate(i.due_date)}</td>
             <td className={cls.num}>{money(i.total, true)}</td><td className={cls.num}>{money(bal, true)}</td><td className={cls.td}><Status s={i.status} /></td>
             <td className={`${cls.td} text-right`}>{bal < 0 && i.status === "open" && canPost ? <form action={refundAction} className="flex justify-end gap-1"><input type="hidden" name="invoice_id" value={i.id} /><input type="hidden" name="back" value={`/clients/${clientId}?tab=billing`} />{owed > 0 && <input type="hidden" name="owed_ack" value={owed.toFixed(2)} />}<Submit className={cls.btnSm} confirm={refundConfirm(-bal, clientName, owed)}>Refund {money(-bal, true)}</Submit></form> : <a href={`/documents/render?kind=invoice&invoice=${i.id}`} className={cls.btnSm}>PDF</a>}</td>
           </tr>; })}
@@ -386,7 +413,7 @@ async function BillingTab({ clientId, clientName, canPost }: { clientId: number;
       </Card>
       <Card title="Payments received">
         <Table head={["Receipt", "Date", { label: "Amount", num: true }, "Method", "Reference", "Status"]} empty="No payments recorded.">
-          {receipts.map((r) => <tr key={r.id}><td className={`${cls.td} font-mono text-xs`}>{r.receipt_number}</td><td className={`${cls.td} text-xs`}>{r.received_date}</td><td className={cls.num}>{money(r.amount, true)}</td><td className={`${cls.td} text-xs`}>{r.method}</td><td className={`${cls.td} text-xs`}>{r.reference ?? "—"}</td><td className={cls.td}><Status s={r.status} /></td></tr>)}
+          {receipts.map((r) => <tr key={r.id}><td className={cls.td}><span className="font-mono text-xs">{r.receipt_number}</span>{paidFor.get(r.id)?.length ? <div className="text-xs text-slate-600">Applied to {paidFor.get(r.id)!.map((a) => `${a.invoice_number} (${money(a.amount, true)})`).join(", ")}</div> : null}</td><td className={`${cls.td} text-xs`}>{usDate(r.received_date)}</td><td className={cls.num}>{money(r.amount, true)}</td><td className={`${cls.td} text-xs`}>{r.method}</td><td className={`${cls.td} text-xs`}>{r.reference ?? "—"}</td><td className={cls.td}><Status s={r.status} /></td></tr>)}
         </Table>
       </Card>
     </div>
@@ -408,9 +435,9 @@ async function DocsTab({ clientId, pii, canWrite, policies, sp }: { clientId: nu
           <Card key={f} title={`${f} · ${docs.filter((d) => d.folder === f).length}`}>
             <ul className="divide-y divide-slate-100">{shown.filter((d) => d.folder === f).map((d) => (
               <li key={d.id} className="flex items-center gap-3 px-4 py-2 text-sm">
-                <span className="text-slate-400">📄</span>
-                <div className="min-w-0 flex-1">{d.restricted && !pii ? <span className="text-slate-400">{d.title} (restricted)</span> : <a href={`/documents/${d.id}`} className="text-slate-800 hover:text-indigo-700">{d.title}</a>}
-                  <div className="text-xs text-slate-400">{whenShort(d.created_at)}{d.policy_number ? ` · ${d.policy_number}` : ""}{d.uploaded_by ? ` · ${d.uploaded_by}` : ""} · {Math.round(d.size / 1024)} KB</div></div>
+                <span className="text-slate-500">📄</span>
+                <div className="min-w-0 flex-1">{d.restricted && !pii ? <span className="text-slate-500">{d.title} (restricted)</span> : <a href={`/documents/${d.id}`} className="text-slate-800 hover:text-indigo-700">{d.title}</a>}
+                  <div className="text-xs text-slate-500">{whenShort(d.created_at)}{d.policy_number ? ` · ${d.policy_number}` : ""}{d.uploaded_by ? ` · ${d.uploaded_by}` : ""} · {Math.round(d.size / 1024)} KB</div></div>
                 {d.restricted && <Pill tone="red">restricted</Pill>}
               </li>))}</ul>
           </Card>

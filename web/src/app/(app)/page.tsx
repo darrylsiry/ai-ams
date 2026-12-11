@@ -19,7 +19,8 @@ import { queueFor, snoozedFor, teamQueue, waitingFor } from "@/lib/work";
 export const metadata = { title: "My day" };
 
 const QUEUE_CARD = "lg:absolute lg:inset-0 lg:overflow-y-auto";
-const ASK_SUGGESTIONS = ["What should I work on next?", "What's at risk this week?", "Which renewals need attention?"];
+// "What should I work on next?" is the Start next task button's job, so it isn't offered here (UX-064).
+const ASK_SUGGESTIONS = ["What's at risk this week?", "Which renewals need attention?"];
 
 const RENEWALS = "/renewals?view=mine&days=60";
 
@@ -94,7 +95,7 @@ export default async function MyDay({ searchParams }: { searchParams: Promise<Re
 
   return (
     <div>
-      <TaskFlash msg={sp.msg} error={sp.error} undo={sp.undo} />
+      <TaskFlash msg={sp.msg} error={sp.error} undo={sp.undo} follow={sp.follow} given={sp.given} />
       <PageHeader
         title={`${greeting}, ${user.full_name.split(" ")[0]}`}
         subtitle={<>{new Date(`${today}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric", timeZone: "UTC" })} · {now.length + todayList.length ? `${now.length + todayList.length} task${now.length + todayList.length === 1 ? "" : "s"} need you today` : "Nothing due — a good day to get ahead on renewals"}</>}
@@ -104,9 +105,14 @@ export default async function MyDay({ searchParams }: { searchParams: Promise<Re
         </>}
       />
 
-      <AskBox userId={user.id} suggestions={ASK_SUGGESTIONS} disabled={!assistantOn} />
-
-      <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+      {/* On a phone one line of counts, so the first task shows without scrolling (UX-059). */}
+      <p className="mb-4 flex flex-wrap gap-x-3 gap-y-1 text-sm sm:hidden">
+        <Link href="/tasks?view=mine&due=overdue" className={overdue ? "font-semibold text-rose-700" : "text-slate-600"}>Overdue {overdue}</Link><span aria-hidden className="text-slate-300">·</span>
+        <Link href="/tasks?view=mine&due=today" className={dueToday ? "font-semibold text-amber-800" : "text-slate-600"}>Today {dueToday}</Link><span aria-hidden className="text-slate-300">·</span>
+        <Link href="/inbox" className={emails.length ? "font-semibold text-indigo-700" : "text-slate-600"}>Email {emails[0]?.total ?? 0}</Link><span aria-hidden className="text-slate-300">·</span>
+        <span className="text-emerald-700">Done {stats!.done_today}</span>
+      </p>
+      <div className="mb-5 hidden grid-cols-2 gap-3 sm:grid sm:grid-cols-3 xl:grid-cols-6">
         <Stat label="Overdue" value={overdue} tone={overdue ? "red" : "slate"} href="/tasks?view=mine&due=overdue" />
         <Stat label="Due today" value={dueToday} tone={dueToday ? "amber" : "slate"} href="/tasks?view=mine&due=today" />
         <Stat label="Emails to triage" value={emails[0]?.total ?? 0} tone={emails.length ? "indigo" : "slate"} href="/inbox" />
@@ -147,6 +153,8 @@ export default async function MyDay({ searchParams }: { searchParams: Promise<Re
         </div>
 
         <div className="flex min-w-0 flex-col gap-5 [&>*:last-child]:flex-1">
+          {/* Below the queue on a phone and beside it on a desk; not shown at all when it can't be used (UX-064). */}
+          {assistantOn && <Card title="Ask about your work" pad><AskBox userId={user.id} suggestions={ASK_SUGGESTIONS} /></Card>}
           <Card title="Email to triage" action={<Link href="/inbox" className={cls.link}>Inbox</Link>}>
             {emails.length === 0 ? <Empty>Nothing waiting. Forward client email to <span className="font-mono text-xs">{user.inbox_alias}@{process.env.INBOUND_EMAIL_DOMAIN || "amsinbox.siryous.app"}</span> and it becomes a task.</Empty> : (
               <ul className="divide-y divide-slate-100">

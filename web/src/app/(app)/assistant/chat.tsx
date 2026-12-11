@@ -78,7 +78,7 @@ export function AssistantChat({ userId, firstName, model, enabled, offReason, su
           const e = JSON.parse(line) as AssistantEvent | { type: "ping" };
           if (e.type === "tool") update((m) => ({ ...m, steps: [...m.steps, { id: e.id, name: e.name, input: e.input }] }));
           else if (e.type === "tool_result") update((m) => ({ ...m, steps: m.steps.map((s) => (s.id === e.id ? { ...s, ms: e.ms, ok: e.ok } : s)) }));
-          else if (e.type === "answer") update((m) => ({ ...m, text: e.markdown, pending: false, meta: `${e.steps} round${e.steps === 1 ? "" : "s"} · ${(e.usage.input + e.usage.output).toLocaleString("en-US")} tokens${e.usage.cache_read ? ` (${e.usage.cache_read.toLocaleString("en-US")} cached)` : ""}` }));
+          else if (e.type === "answer") update((m) => ({ ...m, text: e.markdown, pending: false, meta: undefined }));  // Usage is for administrators: Admin › AI Assistant use (UX-067).
           else if (e.type === "error") update((m) => ({ ...m, error: e.message, pending: false }));
         }
       }

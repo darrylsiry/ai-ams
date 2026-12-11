@@ -55,7 +55,7 @@ sign-ins and the audit trail. Every name, carrier and number is fictional. Same 
 - Waiting tasks come back as "chase" items on their follow-up date. Snoozed tasks come back when due.
 - Principals and admins can switch to team priorities and rebalance work.
 
-Keyboard: `/` searches, `n` creates a task.
+Keyboard: `/` searches, `n` opens your next task (it asks first if you've typed into a form on the page).
 
 Daily automation runs on the first page view of each day, or from a scheduler with
 `POST /api/cron/daily` and the `CRON_TOKEN`. It opens renewal reviews at each line's lead time,

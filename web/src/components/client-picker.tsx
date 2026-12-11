@@ -8,13 +8,14 @@ type Picked = { id: number; name: string };
 
 const MIN = 2;
 const NOT_CHOSEN = "Choose a client from the list.";
-const NOT_LOADED = "This form is still for another client. Press the Load button by the client box first.";
+const NOT_LOADED = "This form is still loading the client you picked. Wait a moment, then try again.";
 
 /**
  * Search-as-you-type client field. Posts the chosen client's id under `name`; typing clears the choice.
  * `scope` and `exclude` narrow the list the way the screen's rules do (see lib/client-search).
  * `loads` names a form built for the client in `initial`: while the picker shows anything else that form
- * can't be submitted, so what the picker shows is always what gets saved (UX-037).
+ * can't be submitted, so what the picker shows is always what gets saved. Picking a client submits the
+ * picker's own form, which loads the page for that client: there is no Load button to press (UX-037).
  * Give it a `key` of the loaded client, so a navigation that changes `initial` starts it afresh.
  * `label` is the name it is announced by, usually its visible label; `onPick` hears each choice, and null when typing clears it.
  */
@@ -35,6 +36,9 @@ export function ClientPicker({ name, initial = null, required = false, scope, ex
   useEffect(() => { input.current?.setCustomValidity(!picked && term ? NOT_CHOSEN : ""); }, [picked, term]);
 
   useEffect(() => { stale.current?.setCustomValidity(mismatch ? NOT_LOADED : ""); }, [mismatch]);
+
+  // A loading picker opens the page for the client as soon as one is chosen.
+  useEffect(() => { if (loads && picked && picked.id !== initial?.id) input.current?.form?.requestSubmit(); }, [loads, picked, initial?.id]);
 
   useEffect(() => {
     if (picked || term.length < MIN) { setResults([]); setState("idle"); return; }
@@ -80,7 +84,7 @@ export function ClientPicker({ name, initial = null, required = false, scope, ex
         value={text} placeholder="Search name, contact or policy number…" className={cls.input}
         onChange={(e) => { setText(e.target.value); if (picked) onPick?.(null); setPicked(null); setOpen(true); }}
         onFocus={(e) => { if (picked) e.target.select(); setOpen(true); }} onBlur={() => setOpen(false)} onKeyDown={onKeyDown} />
-      {mismatch && !showList && <p role="status" className="mt-1 text-xs text-amber-700">What&apos;s below is for {initial?.name ?? "no client"}, and can&apos;t be saved until it matches. Press Load to switch (it clears anything you typed below).</p>}
+      {mismatch && !showList && <p role="status" className="mt-1 text-xs text-amber-700">{picked ? `Loading ${picked.name}…` : `Pick a client from the list. What's below is for ${initial?.name ?? "no client"}.`}</p>}
       {showList && (
         <div className="absolute left-0 right-0 z-20 mt-1 max-h-72 overflow-auto rounded-md border border-slate-200 bg-white shadow-lg">
           {note && <p role="status" className="px-3 py-2 text-xs text-slate-500">{note}</p>}

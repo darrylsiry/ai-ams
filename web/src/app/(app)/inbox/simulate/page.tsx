@@ -39,7 +39,7 @@ export default async function Simulate({ searchParams }: { searchParams: Promise
     <div className="max-w-4xl">
       <Flash error={sp.error} />
       <PageHeader crumbs={[{ href: "/inbox", label: "Email inbox" }]} title="Test email intake"
-        subtitle={<>Runs the same pipeline as the inbound webhook: route → match client → classify ({aiEnabled() ? "Claude is on" : "keyword rules; set ANTHROPIC_API_KEY to classify with Claude"}) → task.</>} />
+        subtitle={<>Runs the same pipeline as the inbound webhook: route → match client → classify ({aiEnabled() ? "Claude is on" : "keyword rules; Claude isn't set up"}) → task.</>} />
       <div className="mb-4 flex flex-wrap gap-2 text-sm">
         <span className="text-slate-500">Samples from your book:</span>
         {Object.keys(samples).map((k) => <Link key={k} href={`/inbox/simulate?sample=${k}`} className={sp.sample === k || (!sp.sample && k === "cert") ? cls.btnPrimary : cls.btn}>{k}</Link>)}

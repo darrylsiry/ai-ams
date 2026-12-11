@@ -58,17 +58,17 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<Re
 
   return (
     <div>
-      <TaskFlash msg={sp.msg} error={sp.error} undo={sp.undo} />
+      <TaskFlash msg={sp.msg} error={sp.error} undo={sp.undo} follow={sp.follow} given={sp.given} />
       <PageHeader title="Tasks" subtitle={`${at.total} task${at.total === 1 ? "" : "s"}`}
         actions={<><Link href="/tasks/next" className={cls.btn}>Next task →</Link><Link href="/tasks/new" className={cls.btnPrimary}>＋ New task</Link></>} />
       <Tabs tabs={tabs} current={view} />
       <form className="mb-4 flex flex-wrap items-end gap-2 text-sm">
         <input type="hidden" name="view" value={view} />{sp.user && <input type="hidden" name="user" value={sp.user} />}
-        <input name="q" defaultValue={sp.q} placeholder="Subject or client" className={`${cls.inputInline} w-56`} />
-        <select name="status" defaultValue={status} className={`${cls.inputInline} w-auto`}><option value="active">Open &amp; waiting</option><option value="open">Open</option><option value="waiting">Waiting</option><option value="snoozed">Snoozed</option><option value="done">Done</option><option value="cancelled">Cancelled</option><option value="all">All</option></select>
-        <select name="due" defaultValue={sp.due ?? ""} className={`${cls.inputInline} w-auto`}><option value="">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due within 7 days</option></select>
-        <select name="category" defaultValue={sp.category ?? ""} className={`${cls.inputInline} w-auto`}><option value="">All types</option>{categories.map((c) => <option key={c.category}>{c.category}</option>)}</select>
-        <select name="source" defaultValue={sp.source ?? ""} className={`${cls.inputInline} w-auto`}><option value="">Any source</option><option value="email">From email</option><option value="manual">Manual</option><option value="system">System</option><option value="automation">Automation</option><option value="lead">Lead</option></select>
+        <input name="q" aria-label="Search tasks by subject or client" defaultValue={sp.q} placeholder="Subject or client" className={`${cls.inputInline} w-56`} />
+        <select name="status" aria-label="Status" defaultValue={status} className={`${cls.inputInline} w-auto`}><option value="active">Open &amp; waiting</option><option value="open">Open</option><option value="waiting">Waiting</option><option value="snoozed">Snoozed</option><option value="done">Done</option><option value="cancelled">Cancelled</option><option value="all">All</option></select>
+        <select name="due" aria-label="Due date" defaultValue={sp.due ?? ""} className={`${cls.inputInline} w-auto`}><option value="">Any due date</option><option value="overdue">Overdue</option><option value="today">Due today</option><option value="week">Due within 7 days</option></select>
+        <select name="category" aria-label="Task type" defaultValue={sp.category ?? ""} className={`${cls.inputInline} w-auto`}><option value="">All types</option>{categories.map((c) => <option key={c.category}>{c.category}</option>)}</select>
+        <select name="source" aria-label="Source" defaultValue={sp.source ?? ""} className={`${cls.inputInline} w-auto`}><option value="">Any source</option><option value="email">From email</option><option value="manual">Manual</option><option value="system">System</option><option value="automation">Automation</option><option value="lead">Lead</option></select>
         <button className={cls.btn}>Filter</button>
         {view === "team" && team && <span className="ml-auto text-xs text-slate-500">Tick tasks below to reassign in bulk</span>}
       </form>

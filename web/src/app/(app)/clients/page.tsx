@@ -61,7 +61,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
                   <td className={cls.td}><Link href={`/clients/${r.id}`} className="font-medium text-slate-900 hover:text-indigo-700">{r.name}</Link>
                     <div className="text-xs text-slate-500">{r.code} · {r.city}, {r.state}{r.tags.map((t) => <span key={t} className="ml-1"><Pill>{t}</Pill></span>)}</div></td>
                   <td className={`${cls.td} text-xs`}>{r.kind === "individual" ? "Personal" : r.industry ?? "Commercial"}</td>
-                  <td className={`${cls.td} text-xs`}>{r.am ?? "—"}<div className="text-slate-400">{r.producer}</div></td>
+                  <td className={`${cls.td} text-xs`}>{r.am ?? "—"}<div className="text-slate-500">{r.producer}</div></td>
                   <td className={cls.num}>{money(r.premium)}</td>
                   <td className={cls.num}>{r.policies}</td>
                   <td className={`${cls.td} text-xs tabular-nums`}>{r.next_exp ?? "—"}</td>

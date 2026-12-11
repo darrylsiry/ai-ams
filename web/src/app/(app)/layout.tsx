@@ -17,8 +17,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const [counts, agency, users] = await Promise.all([
     one<{ due: number; urgent: number; emails: number; renewals: number }>(
       `SELECT
-         (SELECT count(*)::int FROM activities WHERE owner_id = $1 AND ((status = 'open' AND due_date <= $2 AND (snoozed_until IS NULL OR snoozed_until <= $2))
-                                                                      OR (status = 'waiting' AND follow_up_date <= $2))) AS due,
+         -- The same rule as My Day's "N tasks need you today": Do now plus Today (UX-060).
+         (SELECT count(*)::int FROM activities WHERE owner_id = $1 AND ((status = 'open' AND (snoozed_until IS NULL OR snoozed_until <= $2) AND (due_date <= $2 OR priority = 'urgent'))
+                                                                      OR (status = 'waiting' AND coalesce(follow_up_date, due_date) <= $2))) AS due,
          (SELECT count(*)::int FROM activities WHERE owner_id = $1 AND status = 'open' AND priority = 'urgent') AS urgent,
          (SELECT count(*)::int FROM emails WHERE status = 'new' AND (routed_user_id = $1 OR ($3 AND routed_user_id IS NULL))) AS emails,
          (SELECT count(*)::int FROM policies WHERE coalesce(renewal_owner_id, account_manager_id) = $1 AND status IN ('active','pending_cancel')

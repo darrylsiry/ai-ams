@@ -48,9 +48,9 @@ export default async function UsersReport({ searchParams }: { searchParams: Prom
         <Card title="People signed in per day" pad className="mb-5"><Bars ariaLabel="Distinct people signed in per day" data={daily.map((d) => ({ label: d.day.slice(5), value: d.users, tip: `${d.day}: ${d.users} people, ${d.signins} sign-ins, ${d.failures} failed` }))} /></Card>
         <Card title="By person" className="mb-5">
           <Table head={["Person", "Role", "Office", "Last sign-in", "Where", { label: "Sign-ins", num: true }, { label: "Failed", num: true }, { label: "Days active", num: true }, { label: "Tasks done", num: true }, { label: "Actions logged", num: true }, ""]}>
-            {users.map((u) => <tr key={u.id} className={u.active ? "" : "opacity-50"}><td className={cls.td}><Link href={`/reports/users?user=${u.username}&from=${r.from}&to=${r.to}`} className={cls.link}>{u.user}</Link><div className="font-mono text-[11px] text-slate-400">{u.username}</div></td>
+            {users.map((u) => <tr key={u.id} className={u.active ? "" : "opacity-50"}><td className={cls.td}><Link href={`/reports/users?user=${u.username}&from=${r.from}&to=${r.to}`} className={cls.link}>{u.user}</Link><div className="font-mono text-[11px] text-slate-500">{u.username}</div></td>
               <td className={`${cls.td} text-xs`}>{ROLE_LABEL[u.role as keyof typeof ROLE_LABEL]}</td><td className={`${cls.td} text-xs`}>{u.branch}</td><td className={`${cls.td} text-xs`}>{u.last_signin ? whenShort(u.last_signin) : "never"}</td>
-              <td className={`${cls.td} text-xs`}>{u.last_place || "—"}</td><td className={cls.num}>{u.signins}</td><td className={`${cls.num} ${u.failures ? "text-rose-600" : "text-slate-400"}`}>{u.failures}</td>
+              <td className={`${cls.td} text-xs`}>{u.last_place || "—"}</td><td className={cls.num}>{u.signins}</td><td className={`${cls.num} ${u.failures ? "text-rose-600" : "text-slate-500"}`}>{u.failures}</td>
               <td className={cls.num}>{u.days_active}</td><td className={cls.num}>{u.completed}</td><td className={cls.num}>{u.audit_actions}</td><td className={cls.td}>{!u.active && <Pill>inactive</Pill>}</td></tr>)}
           </Table>
         </Card>

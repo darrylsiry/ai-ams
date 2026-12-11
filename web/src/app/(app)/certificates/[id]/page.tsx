@@ -6,7 +6,7 @@ import { Card, Field, Flash, KV, PageHeader, Pill, Status, Table, cls } from "@/
 import { policiesNotInForce, replacementOf, verifyWording } from "@/lib/certificates";
 import { one, q } from "@/lib/db";
 import { emailEnabled } from "@/lib/email/send";
-import { when, whenDate, whenShort } from "@/lib/format";
+import { usDate, when, whenDate, whenShort } from "@/lib/format";
 import { lobLabel } from "@/lib/ref";
 
 export const metadata = { title: "Certificate" };
@@ -41,7 +41,7 @@ export default async function Cert({ params, searchParams }: { params: Promise<{
       <PageHeader crumbs={[{ href: "/certificates", label: "Certificates" }, { href: `/clients/${ce.client_id}`, label: ce.client_name }]} title={<span className="flex items-center gap-3"><span className="font-mono">{ce.cert_number}</span><Status s={ce.status} /></span>}
         subtitle={`${ce.client_name} → ${ce.holder ?? "no holder"}`}
         actions={<>{current && <Link href={`/certificates/${current.id}`} className={cls.btnPrimary}>Open current certificate →</Link>}
-          <a href={pdf} className={live ? cls.btnPrimary : cls.btn}>{live ? (unsent && !lapsed.length ? "Open PDF to attach" : "Open PDF") : `Open PDF (marked ${ce.status.toUpperCase()})`}</a>{live && <Link href={`/certificates/new?client=${ce.client_id}&holder=${ce.holder_id ?? ""}`} className={cls.btn}>Reissue with changes</Link>}</>} />
+          <a href={pdf} className={live ? cls.btnPrimary : cls.btn}>{live ? (unsent && !lapsed.length ? "Open PDF to attach" : "Open PDF") : `Open PDF (marked ${ce.status.toUpperCase()})`}</a>{live && <Link href={`/certificates/new?client=${ce.client_id}&holder=${ce.holder_id ?? ""}&from=${ce.id}`} className={cls.btn}>Reissue with changes</Link>}</>} />
       {ce.status === "superseded" && <div className="mb-4 rounded-md bg-rose-50 px-3 py-2 text-sm font-medium text-rose-900 ring-1 ring-rose-300">{next ? <>Replaced by <Link href={`/certificates/${next.id}`} className="font-mono underline">{next.cert_number}</Link>{next.issued_at ? ` on ${whenDate(next.issued_at)}` : ""}. </> : "Superseded. "}Don&apos;t send this one.</div>}
       {ce.status === "revoked" && <div className="mb-4 rounded-md bg-rose-50 px-3 py-2 text-sm font-medium text-rose-900 ring-1 ring-rose-300">Revoked. Don&apos;t send this one.{current && <> The current certificate for this holder is <Link href={`/certificates/${current.id}`} className="font-mono underline">{current.cert_number}</Link>.</>}</div>}
       {lapsed.length > 0 && <div className="mb-4 rounded-md bg-rose-50 px-3 py-2 text-sm font-medium text-rose-900 ring-1 ring-rose-300">Coverage no longer in force: {lapsed.join(", ")}. Don&apos;t send this certificate. Reissue it on current coverage or revoke it, and tell the holder.</div>}
@@ -49,7 +49,7 @@ export default async function Cert({ params, searchParams }: { params: Promise<{
       {warnings.length > 0 && <div className="mb-4 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-900 ring-1 ring-rose-200"><b>Wording not backed by an endorsement on file:</b><ul className="ml-4 list-disc">{warnings.map((w) => <li key={w}>{w}</li>)}</ul></div>}
       <div className="grid gap-5 lg:grid-cols-3">
         <div className="space-y-5 lg:col-span-2">
-          <Card title="Coverage shown"><Table head={["Policy", "Line", "Carrier", "Term", "Status"]}>{pols.map((p) => <tr key={p.id}><td className={cls.td}><Link href={`/policies/${p.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{p.policy_number}</Link></td><td className={cls.td}>{lobLabel(p.lob)}</td><td className={`${cls.td} text-xs`}>{p.carrier}</td><td className={`${cls.td} text-xs`}>{p.effective_date} → {p.expiration_date}</td><td className={cls.td}><Status s={p.status} /></td></tr>)}</Table></Card>
+          <Card title="Coverage shown"><Table head={["Policy", "Line", "Carrier", "Term", "Status"]}>{pols.map((p) => <tr key={p.id}><td className={cls.td}><Link href={`/policies/${p.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{p.policy_number}</Link></td><td className={cls.td}>{lobLabel(p.lob)}</td><td className={`${cls.td} text-xs`}>{p.carrier}</td><td className={`${cls.td} text-xs`}>{usDate(p.effective_date)} → {usDate(p.expiration_date)}</td><td className={cls.td}><Status s={p.status} /></td></tr>)}</Table></Card>
           <Card title="Wording" pad><div className="mb-2 flex gap-1">{ce.additional_insured && <Pill tone="indigo">Additional insured</Pill>}{ce.waiver_of_subrogation && <Pill tone="indigo">Waiver of subrogation</Pill>}{ce.primary_noncontributory && <Pill tone="indigo">Primary &amp; non-contributory</Pill>}</div><p className="whitespace-pre-wrap text-sm text-slate-700">{ce.description_of_operations}</p></Card>
           <Card title="History"><ul className="divide-y divide-slate-100">{history.map((h) => <li key={h.id} className="px-4 py-2 text-sm"><span className="text-xs text-slate-500">{h.actor} · {whenShort(h.occurred_at)}</span><p>{h.summary}</p></li>)}</ul></Card>
         </div>

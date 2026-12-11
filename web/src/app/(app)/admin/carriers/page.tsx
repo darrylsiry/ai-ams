@@ -24,7 +24,7 @@ export default async function Carriers({ searchParams }: { searchParams: Promise
       <PageHeader crumbs={[{ href: "/admin", label: "Admin" }]} title="Carriers &amp; markets" subtitle="Commission agreements default the commission on new policies and drive direct-bill reconciliation." />
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2"><Table head={["Carrier", "Type", "AM Best", "Billing", "Commission new / renewal", "In force", ""]}>
-          {rows.map((c) => <tr key={c.id} className={c.active ? "" : "opacity-50"}><td className={cls.td}><div className="font-medium">{c.name}</div><div className="text-[11px] text-slate-400">{c.naic ? `NAIC ${c.naic} · ` : ""}{c.lines.join(", ")}</div></td>
+          {rows.map((c) => <tr key={c.id} className={c.active ? "" : "opacity-50"}><td className={cls.td}><div className="font-medium">{c.name}</div><div className="text-[11px] text-slate-500">{c.naic ? `NAIC ${c.naic} · ` : ""}{c.lines.join(", ")}</div></td>
             <td className={cls.td}><span className="flex gap-1"><Pill>{c.kind}</Pill>{!c.admitted && <Pill tone="violet">non-admitted</Pill>}</span></td><td className={`${cls.td} text-xs`}>{c.am_best ?? "—"}</td><td className={`${cls.td} text-xs`}>{c.bill_modes}</td>
             <td className={`${cls.td} text-xs`}>{Number(c.commission_new_pct)}% / {Number(c.commission_renewal_pct)}%</td><td className={`${cls.td} text-xs tabular-nums`}>{money(c.premium)} · {c.policies}</td>
             <td className={`${cls.td} text-right`}>{can(u, "admin") && <a href={`?edit=${c.id}`} className={cls.btnSm}>Edit</a>}</td></tr>)}

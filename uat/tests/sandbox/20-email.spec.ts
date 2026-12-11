@@ -164,19 +164,21 @@ test.describe("triage in the inbox", () => {
     await field(page, "code").selectOption("BILL-INQ");
     await field(page, "subject").fill(`Retyped ${e.subject}`);
     await page.getByRole("button", { name: "Update task" }).click();
-    await expectFlash(page, "Task type updated");
+    await expectFlash(page, "Its checklist follows the new type.");
     await expect(page.getByRole("link", { name: `Retyped ${e.subject}` })).toBeVisible();
     await page.goto(`/tasks/${e.activity_id}`);
     await expect(page.getByText("Billing").first()).toBeVisible();
 
     await page.goto(`/inbox/${e.email_id}`);
-    await page.getByRole("button", { name: "Send reply" }).click();
-    await expectError(page, "Nothing to send");
+    // UX-057: with outbound email off the button says the reply is only logged.
+    const reply = page.getByRole("button", { name: /^(Send reply|Log reply \(not sent\))$/ });
+    await reply.click();
+    await expectError(page, "Write the reply first.");
     await field(page, "body").fill("Happy to help, what's your question?");
-    await page.getByRole("button", { name: "Send reply" }).click();
+    await reply.click();
     await expectFlash(page, "Reply logged");
     await page.goto(`/tasks/${e.activity_id}`);
-    await expect(page.getByText(/Reply to someone\.new@gmail\.com: Happy to help/)).toBeVisible();
+    await expect(page.getByText(/(Reply to|reply drafted for) someone\.new@gmail\.com: Happy to help/)).toBeVisible();
     saveState({ replySubject: `Re: ${e.subject}` });
   });
 
@@ -334,7 +336,7 @@ test.describe("a forwarded certificate request, end to end", () => {
     await expect(page.getByText("forwarded by Marisol Rivera")).toBeVisible();
     await page.getByRole("link", { name: "Issue certificate →" }).click();
     await expect(page).toHaveURL(new RegExp(`/certificates/new\\?client=${c.id}&task=${taskId}`));
-    await expect(page.getByText(/For task: Issue certificate/)).toBeVisible();
+    await expect(page.getByText(/Working on: Issue certificate/)).toBeVisible();
     await expect(page.getByText(/Request:/)).toBeVisible();
     const holder = val("select id from other_interests where name = 'Hendrick Brothers General Contractors'");
     await expect(field(page, "holder_id"), "the holder named in the email is picked").toHaveValue(holder);

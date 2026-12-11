@@ -1,5 +1,5 @@
 import { createTaskAction } from "../actions";
-import { ClientPicker } from "@/components/client-picker";
+import { ClientAndPolicy } from "./client-policy";
 import { Submit } from "@/components/submit";
 import { Card, Field, Flash, PageHeader, cls } from "@/components/ui";
 import { pickedClient } from "@/lib/client-search";
@@ -22,13 +22,10 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
     <div className="max-w-3xl">
       <Flash error={sp.error} />
       <PageHeader crumbs={[{ href: "/tasks", label: "Tasks" }]} title="New task" />
-      <form className="mb-4 flex items-end gap-2" action="/tasks/new">
-        <Field label="Client" className="flex-1"><ClientPicker key={clientId ?? "none"} name="client" initial={picked} loads="new-task" /></Field>
-        <button className={cls.btn}>Load policies</button>
-      </form>
       <Card pad>
         <form id="new-task" action={createTaskAction} className="grid gap-4 sm:grid-cols-2">
-          <input type="hidden" name="client_id" value={clientId ?? ""} /><input type="hidden" name="claim_id" value={sp.claim ?? ""} />
+          <input type="hidden" name="claim_id" value={sp.claim ?? ""} />
+          <ClientAndPolicy initial={picked} policies={policies.map((p) => ({ id: p.id, label: `${p.policy_number} · ${lobLabel(p.lob)}` }))} policy={sp.policy} />
           <Field label="Type" className="sm:col-span-2">
             <select name="code" defaultValue={sp.code ?? "FOLLOW-UP"} className={cls.input}>
               {categories.map((cat) => <optgroup key={cat} label={cat}>{codes.filter((c) => c.category === cat).map((c) => <option key={c.code} value={c.code}>{c.label}</option>)}</optgroup>)}
@@ -36,7 +33,6 @@ export default async function NewTask({ searchParams }: { searchParams: Promise<
           </Field>
           <Field label="Subject" className="sm:col-span-2"><input name="subject" required placeholder="What needs to happen" className={cls.input} /></Field>
           <Field label="Details" className="sm:col-span-2"><textarea name="description" rows={3} className={cls.input} /></Field>
-          <Field label="Policy"><select name="policy_id" defaultValue={sp.policy ?? ""} className={cls.input} disabled={!clientId}><option value="">{clientId ? "No policy" : "Pick a client first"}</option>{policies.map((p) => <option key={p.id} value={p.id}>{p.policy_number} · {lobLabel(p.lob)}</option>)}</select></Field>
           <Field label="Owner"><select name="owner_id" defaultValue={user.id} className={cls.input}>{users.map((u) => <option key={u.id} value={u.id}>{u.full_name}</option>)}</select></Field>
           <Field label="Priority" hint="Leave on default to use the type's priority"><select name="priority" defaultValue="" className={cls.input}><option value="">Default for type</option><option value="urgent">Urgent</option><option value="high">High</option><option value="normal">Normal</option><option value="low">Low</option></select></Field>
           <Field label="Due" hint="Leave empty to use the type's standard turnaround"><input type="date" name="due_date" min={todayISO()} className={cls.input} /></Field>

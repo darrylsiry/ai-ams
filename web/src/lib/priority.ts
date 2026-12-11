@@ -9,7 +9,7 @@
 //   5. Responsiveness: a client email that has sat untouched for a day.
 // Waiting tasks leave the queue until their follow-up date, then come back as "chase" items.
 
-import { daysBetween } from "./format";
+import { addDays, daysBetween } from "./format";
 
 export type QueueTask = {
   id: number;
@@ -93,8 +93,24 @@ export function scoreTask<T extends QueueTask>(t: T, today: string, now: Date = 
   return { ...t, score: Math.round(score), reasons, chase };
 }
 
+/**
+ * Work where coverage can lapse has a deadline it must not be snoozed past (UX-044): a non-pay or carrier
+ * notice's cancellation date, a binder's expiry, and a renewal's expiration once it is within a week.
+ */
+export type DeadlineFields = { code: string; category: string; due_date: string; policy_expiration?: string | null; policy_cancel_date?: string | null; policy_binder_expires?: string | null };
+export function coverageDeadline(t: DeadlineFields, today: string): string | null {
+  if (t.code === "NONPAY" || t.code === "UW-CANC") return t.policy_cancel_date ?? t.due_date;
+  if (t.code === "BINDER-EXP") return t.policy_binder_expires ?? t.due_date;
+  if (t.category === "Renewal" && t.policy_expiration && daysBetween(today, t.policy_expiration) <= 7) return t.policy_expiration;
+  return null;
+}
+
+/** A coverage-risk task comes back to the queue two days before its deadline, whatever it was snoozed to. */
+export const lastSnoozeDay = (deadline: string) => addDays(deadline, -2);
+
 /** Days left in words: never "0d" (UX-007). */
-export const daysLeft = (left: number) => (left === 0 ? "today" : left === 1 ? "tomorrow" : `${left}d`);
+/** Days to a date, in words a person reads at a glance: "expired", "today", "tomorrow", "12d" (UX-061). */
+export const daysLeft = (left: number) => (left < 0 ? "expired" : left === 0 ? "today" : left === 1 ? "tomorrow" : `${left}d`);
 
 /** Is the task in today's working queue? Open and not snoozed past today, or waiting with its follow-up date reached. */
 export function inQueue(t: QueueTask, today: string): boolean {

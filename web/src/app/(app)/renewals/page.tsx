@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { daysLeft } from "@/lib/priority";
 import { Pager } from "@/components/pager";
 import { Card, PageHeader, Pill, Stat, Tabs, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
@@ -81,13 +82,13 @@ export default async function Renewals({ searchParams }: { searchParams: Promise
                 <span>{RENEWAL_STAGE_LABEL[stage]}</span><span className="tabular-nums text-slate-500">{stageOf(stage).n} · {money(stageOf(stage).premium)}</span>
               </div>
               <div className="space-y-2">
-                {col.length === 0 && <div className="rounded-md border border-dashed border-slate-300 px-2 py-4 text-center text-xs text-slate-400">None</div>}
+                {col.length === 0 && <div className="rounded-md border border-dashed border-slate-300 px-2 py-4 text-center text-xs text-slate-500">None</div>}
                 {col.map((r) => {
                   const left = daysBetween(today, r.expiration_date);
                   return (
                     <Link key={r.id} href={`/policies/${r.id}?tab=renewal`} className="block rounded-md border border-slate-200 bg-white p-2.5 shadow-sm hover:border-indigo-300">
                       <div className="flex items-start justify-between gap-2"><span className="truncate text-sm font-medium text-slate-900">{r.client_name}</span>
-                        <span className={`shrink-0 text-xs font-semibold tabular-nums ${left <= 15 ? "text-rose-600" : left <= 30 ? "text-amber-600" : "text-slate-500"}`}>{left}d</span></div>
+                        <span className={`shrink-0 text-xs font-semibold tabular-nums ${left <= 15 ? "text-rose-600" : left <= 30 ? "text-amber-600" : "text-slate-500"}`}>{daysLeft(left)}</span></div>
                       <div className="mt-0.5 text-xs text-slate-500">{lobLabel(r.lob)} · {money(r.premium)}</div>
                       <div className="mt-1.5 flex items-center justify-between gap-2">
                         <span className="flex items-center gap-1 truncate text-[11px] text-slate-500"><span className="h-2 w-2 shrink-0 rounded-full" style={{ background: r.owner_color ?? "#94a3b8" }} />{r.owner}</span>

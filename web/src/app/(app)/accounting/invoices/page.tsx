@@ -7,7 +7,7 @@ import { invoiceAction, refundAction } from "../actions";
 import { Submit } from "@/components/submit";
 import { Card, Field, Flash, PageHeader, Status, Table, Tabs, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
-import { money, refundConfirm, todayISO } from "@/lib/format";
+import { money, refundConfirm, todayISO, usDate } from "@/lib/format";
 import { can, currentUser } from "@/lib/user";
 import { qs } from "@/lib/url";
 
@@ -39,9 +39,9 @@ export default async function Invoices({ searchParams }: { searchParams: Promise
       <Tabs current={status} tabs={[["open", "Open"], ["pastdue", "Past due"], ["refunds", "Refunds due"], ["paid", "Paid"], ["all", "All"]].map(([k, l]) => ({ key: k, label: l, href: qs(sp, { status: k, page: undefined }) }))} />
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className={can(user, "accounting") ? "lg:col-span-2" : "lg:col-span-3"}><Table head={["Invoice", "Client", "Policy", "Due", { label: "Total", num: true }, { label: "Balance", num: true }, "Status", ""]} empty="No invoices.">
-          {rows.map((r) => { const bal = Number(r.total) - Number(r.paid); return <tr key={r.id}><td className={cls.td}><span className="font-mono text-xs">{r.invoice_number}</span><div className="text-[11px] text-slate-400">{r.memo}</div></td>
+          {rows.map((r) => { const bal = Number(r.total) - Number(r.paid); return <tr key={r.id}><td className={cls.td}><span className="font-mono text-xs">{r.invoice_number}</span><div className="text-[11px] text-slate-500">{r.memo}</div></td>
             <td className={cls.td}><Link href={`/clients/${r.client_id}?tab=billing`} className="hover:underline">{r.client}</Link></td><td className={`${cls.td} font-mono text-xs`}>{r.policy_number ?? "—"}</td>
-            <td className={`${cls.td} text-xs ${bal > 0 && r.due_date < today ? "font-medium text-rose-600" : ""}`}>{r.due_date}</td><td className={cls.num}>{money(r.total, true)}</td><td className={cls.num}>{money(bal, true)}</td>
+            <td className={`${cls.td} text-xs ${bal > 0 && r.due_date < today ? "font-medium text-rose-600" : ""}`}>{usDate(r.due_date)}</td><td className={cls.num}>{money(r.total, true)}</td><td className={cls.num}>{money(bal, true)}</td>
             <td className={cls.td}><Status s={r.status} /></td><td className={`${cls.td} text-right`}>{bal < 0 && r.status === "open" && can(user, "accounting") ? <form action={refundAction} className="flex justify-end gap-1"><input type="hidden" name="invoice_id" value={r.id} />{(owed.get(r.client_id) ?? 0) > 0 && <input type="hidden" name="owed_ack" value={owed.get(r.client_id)!.toFixed(2)} />}<input name="reference" placeholder="Check #" className="w-20 rounded border border-slate-300 px-1 text-xs" /><Submit className={cls.btnSm} confirm={refundConfirm(-bal, r.client, owed.get(r.client_id))}>Refund</Submit></form> : <a href={`/documents/render?kind=invoice&invoice=${r.id}`} className={cls.btnSm}>PDF</a>}</td></tr>; })}
         </Table><Pager at={at} href={(page) => qs(sp, { page: String(page) })} label="Invoice pages" /></Card>
         {can(user, "accounting") && <Card title="Fee invoice" pad>

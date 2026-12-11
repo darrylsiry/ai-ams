@@ -1,14 +1,17 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { replyAction } from "../../inbox/actions";
 import { cancelAction, checklistAction, completeAction, noteAction, reassignAction, resumeAction, snoozeAction, updateAction, waitingAction, completeAndNextAction, waitingAndNextAction } from "../actions";
 import { ClientPicker } from "@/components/client-picker";
 import { Submit } from "@/components/submit";
-import { TaskFlash } from "@/components/tasks";
+import { snoozeChoices, TaskFlash } from "@/components/tasks";
 import { Card, Empty, Field, KV, PageHeader, Pill, PriorityBadge, Reasons, Status, cls } from "@/components/ui";
 import { NotInMvp } from "@/components/not-mvp";
 import { one, q } from "@/lib/db";
 import { addDays, daysBetween, money, todayISO, when, whenDate, whenShort } from "@/lib/format";
-import { daysLeft, scoreTask } from "@/lib/priority";
+import { coverageDeadline, daysLeft, scoreTask } from "@/lib/priority";
+import { emailEnabled } from "@/lib/email/send";
+import { policyQuestion, taskShortcuts } from "@/lib/task-shortcuts";
 import { lobLabel } from "@/lib/ref";
 import { activeUsers, can, currentUser, mayActOn } from "@/lib/user";
 import { notesFor, taskById } from "@/lib/work";
@@ -22,7 +25,7 @@ export const metadata = { title: "Task" };
 
 type Ctx = { id: number; name: string; code: string; phone: string | null; email: string | null; preferred_channel: string; do_not_call: boolean; am: string | null; producer: string | null; kind: string; status: string };
 
-export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string; focus?: string; undo?: string }> }) {
+export default async function TaskPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ msg?: string; error?: string; focus?: string; undo?: string; follow?: string; given?: string; replied?: string }> }) {
   const { id } = await params;
   const sp = await searchParams;
   const t = await taskById(Number(id));
@@ -51,25 +54,14 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
         WHERE a.client_id = $1 AND a.id <> $2 ORDER BY coalesce(a.completed_at, a.created_at) DESC LIMIT 6`, [t.client_id, t.id]) : Promise.resolve([]),
     open && t.policy_id ? q<{ id: number; subject: string }>("SELECT id, subject FROM activities WHERE policy_id = $1 AND code = $2 AND id <> $3 AND status IN ('open','waiting') ORDER BY id", [t.policy_id, t.code, t.id]) : Promise.resolve([]),
   ]);
-  const shortcuts: { href: string; label: string }[] = [];
-  const pq = t.policy_id ? `&policy=${t.policy_id}` : "";
-  if (t.client_id) {
-    if (t.code === "CERT-REQ" || t.code === "COI-RENEW") shortcuts.push({ href: `/certificates/new?client=${t.client_id}&task=${t.id}`, label: "Issue certificate" });
-    if (t.code === "END-REQ" && t.policy_id) shortcuts.push({ href: `/policies/${t.policy_id}?action=endorse&task=${t.id}`, label: "Endorse policy" });
-    if (t.code === "CANC-REQ" && t.policy_id) shortcuts.push({ href: `/policies/${t.policy_id}?action=cancel&task=${t.id}`, label: "Cancel policy" });
-    if (t.code === "NONPAY" && t.policy_id) shortcuts.push({ href: `/policies/${t.policy_id}?action=nonpay&task=${t.id}`, label: "Resolve non-pay" });
-    if (t.code === "CLAIM-FNOL") shortcuts.push(t.claim_id ? { href: `/claims/${t.claim_id}`, label: "Open claim" } : { href: `/claims/new?client=${t.client_id}${pq}&task=${t.id}`, label: "Record claim" });
-    if (t.code === "ID-CARD" && t.policy_id) shortcuts.push({ href: `/documents/render?kind=id_card&policy=${t.policy_id}`, label: "Open ID cards (PDF)" });
-    if (t.code === "DOC-REQ" && t.policy_id) shortcuts.push({ href: `/documents/render?kind=dec_page&policy=${t.policy_id}`, label: "Open declarations (PDF)" });
-    if (t.category === "Renewal" && t.policy_id) shortcuts.push({ href: `/policies/${t.policy_id}?tab=renewal`, label: "Work the renewal" });
-    if ((t.code === "POL-CHECK" || t.code === "NB-SETUP" || t.code === "BINDER-EXP") && t.policy_id) shortcuts.push({ href: `/policies/${t.policy_id}`, label: t.code === "POL-CHECK" ? "Open policy to check" : "Open policy" });
-    if (t.code === "BILL-INQ" || t.code === "PAY-POST") shortcuts.push({ href: `/clients/${t.client_id}?tab=billing`, label: "Client billing" });
-    if (t.code === "CLAIM-FU" && t.claim_id) shortcuts.push({ href: `/claims/${t.claim_id}`, label: "Open claim" });
-  }
+  const shortcuts = taskShortcuts(t);
+  const askPolicy = open && canAct && !t.policy_id ? policyQuestion(t.code, t.category) : null;
+  const deadline = open ? coverageDeadline(t, today) : null;
+  const write = can(user, "write");
 
   return (
     <div>
-      <TaskFlash msg={sp.msg} error={sp.error} undo={sp.undo} />
+      <TaskFlash msg={sp.msg} error={sp.error} undo={sp.undo} follow={sp.follow} given={sp.given} />
       <PageHeader crumbs={[{ href: "/", label: "My day" }, { href: "/tasks", label: "Tasks" }]}
         title={t.subject}
         subtitle={<span className="flex flex-wrap items-center gap-2"><span>{t.code_label}</span><PriorityBadge p={t.priority} /><Status s={t.status} />
@@ -90,8 +82,16 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                 {shortcuts.map((s) => <Link key={s.href} href={s.href} className={cls.btnPrimary}>{s.label} →</Link>)}
               </div>
             )}
+            {askPolicy && (client ? (policies.length > 0 ? (
+              <form action={updateAction} className="mt-4 border-t border-slate-100 pt-3"><input type="hidden" name="id" value={t.id} /><input type="hidden" name="then" value="1" /><input type="hidden" name="need_policy" value="1" />
+                <label htmlFor="ask-policy" className="text-sm font-medium text-slate-800">{askPolicy}</label>
+                <div className="mt-1.5 flex flex-wrap gap-2"><select id="ask-policy" name="policy_id" required defaultValue="" className={`${cls.inputInline} min-w-0 flex-1`}><option value="" disabled>Choose a policy</option>{policies.map((p) => <option key={p.id} value={p.id}>{p.policy_number} · {lobLabel(p.lob)} · {p.carrier}</option>)}</select>
+                  <Submit className={cls.btnPrimary}>Link and continue →</Submit></div>
+              </form>
+            ) : <p className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-600">{askPolicy} {client.name} has no policy in force, so there is nothing to link. <Link href={`/clients/${client.id}?tab=policies`} className={cls.link}>See all their policies</Link></p>)
+              : <p className="mt-4 border-t border-slate-100 pt-3 text-sm text-slate-600">{askPolicy} Link a client first, under <b>Link to a client</b>; its policies then appear here.</p>)}
             {!open && <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-slate-50 px-3 py-2 text-sm text-slate-600"><span className="min-w-0 flex-1">{t.status === "done" ? "Completed" : "Cancelled"} {checklist?.completed_at ? when(checklist.completed_at) : ""}{checklist?.completed_by ? ` by ${checklist.completed_by}` : ""}{checklist?.outcome ? ` — ${checklist.outcome}` : ""}</span>
-              {t.status === "done" && canAct && <form action={resumeAction}><input type="hidden" name="id" value={t.id} /><Submit className={cls.btnSm} pending="Reopening…">Reopen</Submit></form>}</div>}
+              {(t.status === "done" || t.status === "cancelled") && canAct && <form action={resumeAction}><input type="hidden" name="id" value={t.id} /><Submit className={cls.btnSm} pending="Reopening…">Reopen</Submit></form>}</div>}
           </Card>
 
           {email && (
@@ -104,6 +104,18 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
               </div>
               <pre className="max-h-80 overflow-auto whitespace-pre-wrap px-4 py-3 font-sans text-sm text-slate-700">{email.body_text}</pre>
               {attachments.length > 0 && <div className="flex flex-wrap gap-2 border-t border-slate-100 px-4 py-2.5">{attachments.map((a) => <a key={a.id} href={`/documents/${a.id}`} className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-700 hover:bg-white">📎 {a.title}</a>)}</div>}
+              {/* Answer from here and finish the task without leaving it (UX-043). */}
+              {email.direction === "inbound" && open && write && (
+                <form action={replyAction} className="space-y-2 border-t border-slate-100 px-4 py-3"><input type="hidden" name="id" value={email.id} /><input type="hidden" name="from" value="task" />
+                  <label htmlFor="task-reply" className="text-xs font-medium text-slate-600">Reply to {email.original_from_addr ?? email.from_addr}</label>
+                  <textarea id="task-reply" name="body" rows={3} required className={cls.input} />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Submit className={cls.btnPrimary}>{emailEnabled() ? "Send reply" : "Log reply (not sent)"}</Submit>
+                    {canAct && <Submit className={cls.btn} name="wait" value="1">{emailEnabled() ? "Send & wait on client" : "Log & wait on client"}</Submit>}
+                    {!emailEnabled() && <span className="text-xs text-slate-600">Outbound email isn&apos;t connected, so nothing is sent. Send it from your own mailbox.</span>}
+                  </div>
+                </form>
+              )}
             </Card>
           )}
 
@@ -154,7 +166,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
             <Card title="Finish this task" pad className="lg:sticky lg:top-16">
               <form action={completeAction} className="space-y-2">
                 <input type="hidden" name="id" value={t.id} />
-                <Field label="Outcome"><textarea name="outcome" rows={2} placeholder="e.g. Certificate issued and emailed to holder" className={cls.input} /></Field>
+                <Field label="Outcome"><textarea name="outcome" rows={2} defaultValue={sp.replied ? "Replied to client" : undefined} placeholder="e.g. Certificate issued and emailed to holder" className={cls.input} /></Field>
                 <Field label="Follow up">
                   <select name="follow_up_days" className={cls.input}><option value="">No follow-up</option><option value="1">Tomorrow</option><option value="3">In 3 days</option><option value="7">In a week</option><option value="14">In 2 weeks</option><option value="30">In 30 days</option></select>
                 </Field>
@@ -178,9 +190,9 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
               <div className="my-4 border-t border-slate-100" />
               <div className="text-xs font-medium text-slate-600">Snooze</div>
               <div className="mt-1 flex flex-wrap gap-1">
-                {[["1", "Tomorrow"], ["3", "3 days"], ["7", "1 week"]].map(([d, l]) => (
-                  <form key={d} action={snoozeAction}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="days" value={d} /><input type="hidden" name="next" value="1" /><button className={cls.btnSm}>{l}</button></form>
-                ))}
+                {snoozeChoices(deadline, today).map(({ d, label, blocked }) => blocked
+                  ? <span key={d} className={`${cls.btnSm} cursor-not-allowed border-dashed text-slate-500`} title={`Coverage is at risk on ${whenDate(deadline!)}`}>{label}: after {whenDate(deadline!)}</span>
+                  : <form key={d} action={snoozeAction}><input type="hidden" name="id" value={t.id} /><input type="hidden" name="days" value={d} /><input type="hidden" name="next" value="1" /><button className={cls.btnSm}>{label}</button></form>)}
               </div>
               <details className="mt-4 border-t border-slate-100 pt-3">
                 <summary className="text-xs font-medium text-indigo-600">Reassign, reprioritize, cancel</summary>
@@ -192,7 +204,7 @@ export default async function TaskPage({ params, searchParams }: { params: Promi
                   <input type="date" name="due_date" defaultValue={t.due_date} className={cls.input} />
                   <Submit className={cls.btnSm}>Save</Submit></form>
                 <form action={cancelAction} className="mt-2 flex gap-2"><input type="hidden" name="id" value={t.id} />
-                  <input name="reason" placeholder="Why it isn't needed" className={cls.input} />
+                  <input name="reason" required aria-label="Why it isn't needed" placeholder="Why it isn't needed" className={cls.input} />
                   <Submit className={cls.btnDanger} confirm="Cancel this task?">Cancel task</Submit></form>
               </details>
             </Card>

@@ -43,7 +43,7 @@ test.describe("certificates", () => {
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page.getByRole("heading", { name: `Issue certificate · ${c.name}` })).toBeVisible();
     await field(page, "holder_name").fill(holder);
-    await field(page, "holder_email").fill(`coi-${T}@holder.example`);
+    // UX-041: a new holder's email is the Delivery email; there's no second field for it.
     await field(page, "holder_city").fill("Raleigh");
     await onlyPolicy(page, c.policyId);
     await field(page, "ai").check();
@@ -117,7 +117,7 @@ test.describe("certificates", () => {
     await page.goto(`/certificates/${id}`);
     await field(page, "delivered_to").fill(`again-${T}@holder.example`);
     await page.getByRole("button", { name: "Mark as sent", exact: true }).click();
-    await expectFlash(page, `Delivery to again-${T}@holder.example logged`);
+    await expectFlash(page, `Delivery to again-${T}@holder.example recorded as sent by you`);
     await expect(page.locator("section").filter({ hasText: "History" }).getByText(`Marked as sent to again-${T}@holder.example`)).toBeVisible();
     await expect(page.getByText(`again-${T}@holder.example`).first()).toBeVisible();
   });
@@ -132,6 +132,8 @@ test.describe("certificates", () => {
     const early = page.getByText("Renew early anyway");
     if (await early.count()) await early.click();
     await field(page, "policy_number").fill(`UATCERTREN-${T}-02`);
+    // UX-045: the renewal premium starts blank and is required.
+    await field(page, "premium").fill(String(val(`select premium from policies where id = ${policy}`)));
     await page.getByRole("button", { name: "Create renewal term" }).click();
     await expectFlash(page, "Renewal term created.");
     await page.goto(`/certificates/${cert}`);

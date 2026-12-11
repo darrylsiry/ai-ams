@@ -8,7 +8,7 @@ import { addLineAction, depositAction, lineAction, postStatementAction } from ".
 import { Submit } from "@/components/submit";
 import { Card, Field, Flash, KV, PageHeader, Status, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
-import { money, plural, when } from "@/lib/format";
+import { money, plural, when, whenDate } from "@/lib/format";
 import { can, currentUser } from "@/lib/user";
 
 export const metadata = { title: "Commission statement" };
@@ -38,31 +38,32 @@ export default async function Statement({ params, searchParams }: { params: Prom
   return (
     <div>
       <Flash msg={sp.msg} error={sp.error} />
-      <PageHeader crumbs={[{ href: "/accounting/commissions", label: "Direct bill commissions" }]} title={`${st.carrier} · ${st.period}`} subtitle={<span className="flex items-center gap-2"><Status s={st.status} /> statement {st.statement_date} · loaded by {st.source}</span>} />
+      <PageHeader crumbs={[{ href: "/accounting/commissions", label: "Direct bill commissions" }]} title={`${st.carrier} · ${st.period}`} subtitle={<span className="flex items-center gap-2"><Status s={st.status} /> statement {whenDate(st.statement_date)} · {st.source === "ai" ? "read from the PDF by Claude" : st.source === "import" ? "loaded from the carrier's CSV" : "entered by hand"}</span>} />
       <div className="mb-5 grid gap-3 sm:grid-cols-5">
         {[["Lines", lines.length], ["Matched", counts("matched")], ["Variance", counts("variance")], ["Unmatched", counts("unmatched")], ["Closed", counts("closed")]].map(([l, v]) => <div key={l as string} className="rounded-lg border border-slate-200 bg-white px-4 py-3"><div className="text-xs text-slate-500">{l}</div><div className={`text-xl font-semibold tabular-nums ${l === "Unmatched" && v ? "text-rose-600" : l === "Variance" && v ? "text-amber-600" : ""}`}>{v}</div></div>)}
       </div>
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <div className="overflow-x-auto"><table className="w-full min-w-[820px]">
-            <thead className="border-b border-slate-200 bg-slate-50/60"><tr>{["Policy", "Insured", "Type", "Premium", "Rate", "Paid", "Expected", "Status", ""].map((h) => <th key={h} className={["Premium", "Rate", "Paid", "Expected"].includes(h) ? `${cls.th} text-right` : cls.th}>{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-slate-100">{shown.map((l) => <tr key={l.id} className={l.match_status === "unmatched" ? "bg-rose-50/40" : l.match_status === "variance" ? "bg-amber-50/40" : ""}>
+            <thead className="border-b border-slate-200 bg-slate-50/60"><tr>{["Policy", "Insured", "Type", "Premium", "Rate", "Paid", "Expected", "Diff", "Status", ""].map((h) => <th key={h} className={["Premium", "Rate", "Paid", "Expected", "Diff"].includes(h) ? `${cls.th} text-right` : cls.th}>{h}</th>)}</tr></thead>
+            <tbody className="divide-y divide-slate-100">{shown.map((l) => <tr key={l.id} id={`line-${l.id}`} className={`scroll-mt-20 ${l.match_status === "unmatched" ? "bg-rose-50/40" : l.match_status === "variance" ? "bg-amber-50/40" : ""}`}>
               <td className={cls.td}>{l.policy_id ? <Link href={`/policies/${l.policy_id}`} className="font-mono text-xs text-indigo-700 hover:underline">{l.policy_number}</Link> : <span className="font-mono text-xs">{l.policy_number}</span>}</td>
-              <td className={`${cls.td} text-xs`}>{l.client ?? l.insured_name}{l.note && <div className="text-[11px] text-slate-400">{l.note}</div>}</td><td className={`${cls.td} text-xs`}>{l.transaction_kind}</td>
+              <td className={`${cls.td} text-xs`}>{l.client ?? l.insured_name}{l.note && <div className="text-[11px] text-slate-600">{l.note}</div>}</td><td className={`${cls.td} text-xs`}>{l.transaction_kind}</td>
               <td className={`${cls.num} text-xs`}>{money(l.premium, true)}</td><td className={`${cls.num} text-xs`}>{l.rate_pct ? `${Number(l.rate_pct)}%` : "—"}</td>
               <td className={cls.num}>{money(l.commission, true)}</td><td className={`${cls.num} text-xs`}>{l.expected_commission ? money(l.expected_commission, true) : "—"}</td>
+              <td className={`${cls.num} text-xs ${l.expected_commission && Math.abs(Number(l.commission) - Number(l.expected_commission)) > 0.005 ? "font-medium text-amber-800" : ""}`}>{l.expected_commission ? money(Number(l.commission) - Number(l.expected_commission), true) : "—"}</td>
               <td className={cls.td}><Status s={l.match_status} /></td>
               <td className={`${cls.td} text-right`}>{draft && l.match_status !== "matched" && l.match_status !== "closed" && <details><summary className="text-xs text-indigo-600">Resolve</summary>
                 <div className="mt-1 w-56 space-y-1 text-left">
                   {l.match_status === "variance" && <form action={lineAction}><input type="hidden" name="id" value={st.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="op" value="accept" /><Submit className={`${cls.btnSm} w-full`}>Accept carrier amount</Submit></form>}
-                  <form action={lineAction} className="flex gap-1"><input type="hidden" name="id" value={st.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="op" value="match" /><input name="policy_number" placeholder="Policy #" className="w-full rounded border border-slate-300 px-1 text-xs" /><Submit className={cls.btnSm}>Match</Submit></form>
-                  <form action={lineAction} className="flex gap-1"><input type="hidden" name="id" value={st.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="op" value="close" /><input name="note" placeholder="Why" className="w-full rounded border border-slate-300 px-1 text-xs" /><Submit className={cls.btnSm}>Close</Submit></form>
+                  <form action={lineAction} className="flex gap-1"><input type="hidden" name="id" value={st.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="op" value="match" /><input name="policy_number" aria-label={`Policy number to match line ${l.policy_number} to`} placeholder="Policy #" className="w-full rounded border border-slate-300 px-1 text-xs" /><Submit className={cls.btnSm}>Match</Submit></form>
+                  <form action={lineAction} className="flex gap-1"><input type="hidden" name="id" value={st.id} /><input type="hidden" name="line_id" value={l.id} /><input type="hidden" name="op" value="close" /><input name="note" aria-label={`Why line ${l.policy_number} is closed`} placeholder="Why" className="w-full rounded border border-slate-300 px-1 text-xs" /><Submit className={cls.btnSm}>Close</Submit></form>
                 </div></details>}</td>
             </tr>)}</tbody>
           </table></div>
         <Pager at={at} href={(page) => qs(sp, { page: String(page) })} label="Statement line pages" /></Card>
         <div className="space-y-5">
-          <Card title="Balance" pad><KV cols={1} items={[["Lines (excluding closed)", money(total, true)], ["Expected from agreements", money(expected, true)], ["Difference", money(total - expected, true)], ["Deposit", st.deposit_amount ? `${money(st.deposit_amount, true)} on ${st.deposit_date}` : "—"], ...(st.posted_at ? [["Posted", when(st.posted_at)] as [string, string]] : [])]} /></Card>
+          <Card title="Balance" pad><KV cols={1} items={[["Lines (excluding closed)", money(total, true)], ["Expected from agreements", money(expected, true)], ["Difference", money(total - expected, true)], ["Deposit", st.deposit_amount ? `${money(st.deposit_amount, true)} on ${st.deposit_date ? whenDate(st.deposit_date) : "—"}` : "—"], ...(st.posted_at ? [["Posted", when(st.posted_at)] as [string, string]] : [])]} /></Card>
           {draft && <>
             <Card title="Post statement" pad>
               <form action={depositAction} className="mb-3 space-y-2"><input type="hidden" name="id" value={st.id} />
@@ -85,7 +86,7 @@ export default async function Statement({ params, searchParams }: { params: Prom
                 <Field label="Policy #" className="col-span-2"><input name="policy_number" required className={cls.input} /></Field>
                 <Field label="Premium"><input name="premium" className={cls.input} /></Field><Field label="Commission"><input name="commission" required className={cls.input} /></Field>
                 <Field label="Rate %"><input name="rate_pct" className={cls.input} /></Field><Field label="Type"><select name="transaction_kind" className={cls.input}><option>new</option><option>renewal</option><option>endorsement</option><option>cancellation</option></select></Field>
-                <Submit className={`${cls.btn} col-span-2`}>Add</Submit>
+                <Submit className={`${cls.btn} col-span-2`}>Add line</Submit>
               </form>
             </Card>
           </>}

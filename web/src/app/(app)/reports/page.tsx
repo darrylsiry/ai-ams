@@ -29,9 +29,16 @@ export default async function Reports() {
   // SEC-002: agency-wide numbers need reports.all; commission and receivables need accounting; sign-ins need admin.
   const shown = u.role === "producer" ? MINE : REPORTS.filter((r) => r.href === "/reports/users" || r.href === "/admin/audit" ? can(u, "admin")
     : r.href === "/reports/commissions" || r.href.startsWith("/accounting") ? can(u, "accounting.view") : can(u, "reports.all"));
+  // Nothing to open here: say so plainly and point at the work, rather than show tags for features to come (UX-063).
+  if (!shown.length) return (
+    <div>
+      <PageHeader title="Reports" subtitle="Agency-wide reports are for principals, administrators and accounting." />
+      <p className="text-sm text-slate-600">Your own work is on <Link href="/" className="text-indigo-700 underline">My day</Link> and <Link href="/tasks?view=mine" className="text-indigo-700 underline">Tasks</Link>. Ask a principal if you need an agency figure.</p>
+    </div>
+  );
   return (
     <div>
-      <PageHeader title="Reports" subtitle={u.role === "producer" ? "Your own production and commission statements." : can(u, "reports.all") ? "Agency-wide reports. Every table downloads as CSV." : "Agency-wide reports are for principals, administrators and accounting."} actions={<><NotInMvp id="RPT-02" /><NotInMvp id="RPT-14" /></>} />
+      <PageHeader title="Reports" subtitle={u.role === "producer" ? "Your own production and commission statements." : "Agency-wide reports. Every table downloads as CSV."} actions={<><NotInMvp id="RPT-02" /><NotInMvp id="RPT-14" /></>} />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {shown.map((r) => <Link key={r.href} href={r.href} className="rounded-lg border border-slate-200 bg-white p-4 shadow-sm hover:border-indigo-300"><div className="font-semibold text-slate-900">{r.title}</div><p className="mt-1 text-sm text-slate-500">{r.text}</p></Link>)}
       </div>

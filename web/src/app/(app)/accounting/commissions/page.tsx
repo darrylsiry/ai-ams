@@ -9,7 +9,7 @@ import { Submit } from "@/components/submit";
 import { Card, Field, Flash, PageHeader, Pill, Status, Table, cls } from "@/components/ui";
 import { aiEnabled } from "@/lib/ai";
 import { one, q } from "@/lib/db";
-import { money, todayISO } from "@/lib/format";
+import { money, todayISO, usDate } from "@/lib/format";
 import { can, currentUser } from "@/lib/user";
 
 export const metadata = { title: "Direct bill commissions" };
@@ -44,21 +44,21 @@ export default async function Commissions({ searchParams }: { searchParams: Prom
           <Card><Table head={["Carrier", "Period", "Source", { label: "Lines", num: true }, { label: "Exceptions", num: true }, { label: "Total", num: true }, "Status"]} empty="No statements yet.">
             {rows.map((r) => <tr key={r.id}><td className={cls.td}><Link href={`/accounting/commissions/${r.id}`} className={cls.link}>{r.carrier}</Link></td><td className={`${cls.td} text-xs`}>{r.period}</td>
               <td className={cls.td}><Pill tone={r.source === "ai" ? "violet" : "slate"}>{r.source === "ai" ? "Claude (PDF)" : r.source}</Pill></td><td className={cls.num}>{r.lines}</td>
-              <td className={`${cls.num} ${r.exceptions ? "font-medium text-amber-700" : "text-slate-400"}`}>{r.exceptions}</td><td className={cls.num}>{money(r.total, true)}</td><td className={cls.td}><Status s={r.status} /></td></tr>)}
+              <td className={`${cls.num} ${r.exceptions ? "font-medium text-amber-700" : "text-slate-500"}`}>{r.exceptions}</td><td className={cls.num}>{money(r.total, true)}</td><td className={cls.td}><Status s={r.status} /></td></tr>)}
           </Table><Pager at={at} href={(page) => qs(sp, { page: String(page) })} label="Statement pages" /></Card>
-          <Card title={`Commission not received (COM-21) · ${atMissing.total}`}>
+          <Card title={`Commission not received · ${atMissing.total}`}>
             <p className="px-4 pt-3 text-xs text-slate-500">Direct-bill policies effective more than 50 days ago that no statement has paid.</p>
             <Table head={["Policy", "Client", "Carrier", "Effective", { label: "Premium", num: true }]} empty="Every direct-bill policy has been paid.">
-              {missing.map((m) => <tr key={m.id}><td className={cls.td}><Link href={`/policies/${m.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{m.policy_number}</Link></td><td className={cls.td}>{m.client}</td><td className={`${cls.td} text-xs`}>{m.carrier}</td><td className={`${cls.td} text-xs`}>{m.effective_date}</td><td className={cls.num}>{money(m.premium)}</td></tr>)}
+              {missing.map((m) => <tr key={m.id}><td className={cls.td}><Link href={`/policies/${m.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{m.policy_number}</Link></td><td className={cls.td}>{m.client}</td><td className={`${cls.td} text-xs`}>{m.carrier}</td><td className={`${cls.td} text-xs`}>{usDate(m.effective_date)}</td><td className={cls.num}>{money(m.premium)}</td></tr>)}
             </Table>
             <Pager at={atMissing} href={(page) => qs(sp, { page_missing: String(page) })} label="Commission not received pages" />
           </Card>
         </div>
         {can(user, "accounting") && <Card title="New statement" pad>
           <form action={newStatementAction} className="space-y-3">
-            <Field label="Carrier"><select name="carrier_id" required className={cls.input}>{carriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
+            <Field label="Carrier"><select name="carrier_id" required defaultValue="" className={cls.input}><option value="" disabled>Choose the carrier</option>{carriers.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></Field>
             <div className="grid grid-cols-2 gap-2"><Field label="Statement date"><input type="date" name="statement_date" defaultValue={todayISO()} className={cls.input} /></Field><Field label="Period"><input name="period" placeholder="2026-10" className={cls.input} /></Field></div>
-            <Field label="Statement file" hint={`CSV: matched by column names. PDF: ${aiEnabled() ? "Claude reads every line" : "needs ANTHROPIC_API_KEY"}. Leave empty to enter lines by hand.`}><input type="file" name="file" accept=".csv,application/pdf,text/csv" className="text-sm" /></Field>
+            <Field label="Statement file" hint={`CSV: matched by column names. PDF: ${aiEnabled() ? "Claude reads every line" : "not set up yet (ask your administrator)"}. Leave empty to enter lines by hand.`}><input type="file" name="file" accept=".csv,application/pdf,text/csv" className="text-sm" /></Field>
             <div className="grid grid-cols-2 gap-2"><Field label="Deposit amount"><input name="deposit_amount" inputMode="decimal" className={cls.input} /></Field><Field label="Deposit date"><input type="date" name="deposit_date" className={cls.input} /></Field></div>
             <Submit className={cls.btnPrimary} pending="Reading statement…">Load and match</Submit>
           </form>

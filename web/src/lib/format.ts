@@ -1,4 +1,4 @@
-export { when, whenDate, whenShort, iso, DISPLAY_TIME_ZONE } from "./time";
+export { when, whenDate, whenShort, iso, usDate, DISPLAY_TIME_ZONE } from "./time";
 
 export const money = (v: unknown, cents = false) => {
   const n = Number(v ?? 0);

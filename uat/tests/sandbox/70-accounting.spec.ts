@@ -46,8 +46,8 @@ test("record a receipt: to trust, applied to the invoice, shown on the client", 
   const trustBefore = Number(val("select sum(debit - credit) from ledger_entries where account = 'trust_cash'"));
   await page.goto("/accounting/receipts");
   await page.getByRole("link", { name: "＋ Record payment" }).click();
+  // UX-037: picking the client loads its open invoices; there's no Load step.
   await pickClient(page, client);
-  await page.getByRole("button", { name: "Load invoices" }).click();
   await expect(page).toHaveURL(new RegExp(`client=${client}`));
   const inv = page.getByRole("row").filter({ hasText: `New business ${number}` });
   await inv.getByRole("checkbox").check();
@@ -58,7 +58,8 @@ test("record a receipt: to trust, applied to the invoice, shown on the client", 
   await expectFlash(page, "Receipt of $12000.00 posted to trust and applied");
   await expect(page).toHaveURL(new RegExp(`/clients/${client}\\?tab=billing`));
   await expect(page.getByRole("row").filter({ hasText: `New business ${number}` }).getByText("paid", { exact: true })).toBeVisible();
-  await expect(page.getByRole("row").filter({ hasText: `CK-${T}` }).getByText("$12,000.00")).toBeVisible();
+  // UX-051: the receipt row also says which invoice it paid, so the amount shows twice.
+  await expect(page.getByRole("row").filter({ hasText: `CK-${T}` }).getByText("$12,000.00").first()).toBeVisible();
   expect(Number(val("select sum(debit - credit) from ledger_entries where account = 'trust_cash'")), "trust cash went up").toBeCloseTo(trustBefore + 12000, 2);
 });
 
@@ -120,7 +121,8 @@ test("carrier payables: pay by statement; what was owed clears and shows as paid
   expect(owed).toBeGreaterThanOrEqual(10_200 - 300 * 0.85 + others - 0.01);
   await row.locator('input[name="reference"]').fill(`ACH-${T}`);
   await row.getByRole("button", { name: "Pay statement" }).click();
-  await expectFlash(page, "Carrier statement paid from trust");
+  // UX-046: the message names the carrier, amount, reference and item count.
+  await expectFlash(page, `Paid ${carrier} $${owed.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, ref ACH-${T}`);
   await expect(page.locator("section").filter({ hasText: "Owed now" }).getByRole("row").filter({ hasText: carrier })).toHaveCount(0);
   const paid = page.locator("section").filter({ hasText: "Paid statements" }).getByRole("row").filter({ hasText: `ACH-${T}` });
   await expect(paid.getByText(money(owed))).toBeVisible();
@@ -158,7 +160,8 @@ test("commission statement: load a CSV, match, close, accept, refuse a wrong dep
     `TYPO-${T},Typo Insured,Renewal,${c.premium},${c.pct},${c.expected}`,
   ].join("\n");
   await upload(page, a.carrier, month, csv);
-  await expectFlash(page, "4 lines loaded and matched to policies");
+  // UX-052: the message says how the match came out.
+  await expectFlash(page, "4 lines: 1 matched, 1 with a variance, 2 unmatched.");
   await expect(tile(page, "Lines")).toHaveText("4");
   await expect(tile(page, "Matched")).toHaveText("1");
   await expect(tile(page, "Variance")).toHaveText("1");
@@ -173,7 +176,7 @@ test("commission statement: load a CSV, match, close, accept, refuse a wrong dep
   await lineRow(page, `TYPO-${T}`).getByText("Resolve").click();
   await lineRow(page, `TYPO-${T}`).locator('input[name="policy_number"]').fill(c.number);
   await lineRow(page, `TYPO-${T}`).getByRole("button", { name: "Match" }).click();
-  await expectFlash(page, "Updated");
+  await expectFlash(page, "Line matched.");
   await expect(lineRow(page, c.number).getByText("matched", { exact: true })).toBeVisible();
   await expect(tile(page, "Unmatched")).toHaveText("1");
 
@@ -181,14 +184,14 @@ test("commission statement: load a CSV, match, close, accept, refuse a wrong dep
   await lineRow(page, `NOSUCH-${T}`).getByText("Resolve").click();
   await lineRow(page, `NOSUCH-${T}`).locator('input[name="note"]').fill("Not our policy, returned to carrier");
   await lineRow(page, `NOSUCH-${T}`).getByRole("button", { name: "Close" }).click();
-  await expectFlash(page, "Updated");
+  await expectFlash(page, "Line closed.");
   await expect(tile(page, "Closed")).toHaveText("1");
   await expect(lineRow(page, `NOSUCH-${T}`).getByText("Not our policy")).toBeVisible();
 
   // Accept the carrier's figure on the variance.
   await lineRow(page, b.number).getByText("Resolve").click();
   await lineRow(page, b.number).getByRole("button", { name: "Accept carrier amount" }).click();
-  await expectFlash(page, "Updated");
+  await expectFlash(page, "Line accepted.");
   await expect(tile(page, "Variance")).toHaveText("0");
   await expect(lineRow(page, b.number).getByText("Variance accepted")).toBeVisible();
 
@@ -219,12 +222,12 @@ test("adding a line by hand; a statement with no file is entered by hand", async
   await field(page, "carrier_id").selectOption({ label: a.carrier });
   await field(page, "period").fill(`${month}`);
   await page.getByRole("button", { name: "Load and match" }).click();
-  await expectFlash(page, "Statement created — add lines below");
+  await expectFlash(page, "Statement created. Add its lines below.");
   await field(page, "policy_number").fill(a.number);
   await field(page, "premium").fill(String(a.premium));
   await field(page, "commission").fill(String(a.expected));
   await field(page, "rate_pct").fill(String(a.pct));
-  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByRole("button", { name: "Add line", exact: true }).click();
   await expectFlash(page, "Line added");
   await expect(lineRow(page, a.number).getByText("matched", { exact: true })).toBeVisible();
   await expect(tile(page, "Lines")).toHaveText("1");
@@ -235,10 +238,10 @@ test("re-running the match leaves lines already resolved alone", async ({ as }) 
   const [, b] = statementLines();
   const page = await as("lmorgan");
   await upload(page, b.carrier, month, `Policy,Insured,Type,Premium,Rate,Commission\n${b.number},X,Renewal,${b.premium},${b.pct},${(b.expected + 40).toFixed(2)}\n`);
-  await expectFlash(page, "1 lines loaded");
+  await expectFlash(page, "1 line: ");
   await lineRow(page, b.number).getByText("Resolve").click();
   await lineRow(page, b.number).getByRole("button", { name: "Accept carrier amount" }).click();
-  await expectFlash(page, "Updated");
+  await expectFlash(page, "Line accepted.");
   await expect(tile(page, "Variance")).toHaveText("0");
   const statement = page.url().match(/commissions\/(\d+)/)![1];
   await Promise.all([page.waitForResponse((r) => r.request().method() === "POST"), page.getByRole("button", { name: "Re-run matching" }).click()]);
@@ -256,7 +259,7 @@ test("a CSV with no usable columns is refused; a PDF says it needs Claude", asyn
   await field(page, "carrier_id").selectOption({ label: carrier });
   await field(page, "file").setInputFiles({ name: "statement.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n") });
   await page.getByRole("button", { name: "Load and match" }).click();
-  await expectError(page, "Reading a PDF statement needs ANTHROPIC_API_KEY");
+  await expectError(page, "Reading PDF statements isn't set up yet: ask your administrator.");
 });
 
 test("producer statement: build for the period and pay; lines add up to the split", async ({ as }) => {
@@ -492,13 +495,15 @@ test.describe("an account manager can see accounting but not post", () => {
     const client = need("bizClient");
     const acct = await as("lmorgan");
     await acct.goto(`/accounting/receipts/new?client=${client}`);
-    const actionField = await acct.locator('form:has(button:text-is("Post receipt")) input[name^="$ACTION_ID_"]').getAttribute("name");
-    expect(actionField).toBeTruthy();
+    // The form keeps what was typed when refused (UX-009), so React posts its action as several hidden
+    // $ACTION fields rather than one $ACTION_ID_: replay every one of them.
+    const actionFields = await acct.locator('form:has(button:text-is("Post receipt")) input[name^="$ACTION"]').evaluateAll((els) => Object.fromEntries(els.map((e) => [(e as HTMLInputElement).name, (e as HTMLInputElement).value])));
+    expect(Object.keys(actionFields).length, "the posting form's action fields").toBeGreaterThan(0);
     const am = await apiAs("mrivera");
     const before = val("select count(*) from receipts");
     const res = await am.post(`/accounting/receipts/new?client=${client}`, {
       headers: { Origin: new URL(baseURL!).origin, Accept: "text/html" },
-      multipart: { [actionField!]: "", client_id: client, amount: "99", method: "check", reference: `HACK-${T}`, date: today },
+      multipart: { ...actionFields, client_id: client, amount: "99", method: "check", reference: `HACK-${T}`, date: today },
       maxRedirects: 0,
     });
     expect(val("select count(*) from receipts"), "no receipt was posted").toBe(before);

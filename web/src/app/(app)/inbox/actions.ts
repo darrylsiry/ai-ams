@@ -4,9 +4,12 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { audit } from "@/lib/audit";
 import { db, one, tx } from "@/lib/db";
-import { confirmEmailReviewed, EmailNeedsClient, emailTask, ignoreEmail, ingestEmail, relinkEmail, retypeEmail } from "@/lib/email/ingest";
+import { confirmEmailReviewed, EmailNeedsClient, emailTask, ignoreEmail, ingestEmail, relinkEmail, restoreEmail, retypeEmail } from "@/lib/email/ingest";
 import { fromRaw, type Address, type ParsedEmail } from "@/lib/email/parse";
 import { emailEnabled, sendEmail } from "@/lib/email/send";
+import { addDays, todayISO, whenDate } from "@/lib/format";
+import { getSetting } from "@/lib/settings";
+import { retypeTask, setWaiting } from "@/lib/work";
 import { authEnabled, can, currentUser, Forbidden, mayActOn, requirePerm } from "@/lib/user";
 
 const go = (path: string, msg: string): never => { revalidatePath("/", "layout"); redirect(`${path}${path.includes("?") ? "&" : "?"}msg=${encodeURIComponent(msg)}`); };
@@ -43,13 +46,12 @@ export async function retypeAction(f: FormData) {
   const e = await emailTask(id);
   if (!mayActOn(u, e.ownerId)) fail(`/inbox/${id}`, NOT_YOURS);
   if (e.shared) fail(`/inbox/${id}`, "This email shares its task with another email, so its type can't change here. Change the task itself.");
-  const ac = await one<{ label: string; default_priority: string }>("SELECT label, default_priority FROM activity_codes WHERE code = $1", [code]);
-  if (e.activityId && ac) {
-    await db.query("UPDATE activities SET code = $2, priority = $3, subject = coalesce(nullif($4,''), subject), updated_at = now() WHERE id = $1", [e.activityId, code, ac.default_priority, String(f.get("subject") ?? "").trim()]);
-    await retypeEmail(id, code);
-    await audit({ actor: u.username, action: "email.retyped", entityType: "email", entityId: id, summary: `Task type changed to ${ac.label}` });
-  }
-  go(`/inbox/${id}`, "Task type updated");
+  const ac = await one<{ label: string }>("SELECT label FROM activity_codes WHERE code = $1", [code]);
+  if (!e.activityId || !ac) fail(`/inbox/${id}`, "Pick a task type.");
+  const now = await retypeTask(e.activityId!, code, u, String(f.get("subject") ?? "").trim());
+  await retypeEmail(id, code);
+  await audit({ actor: u.username, action: "email.retyped", entityType: "email", entityId: id, summary: `Task type changed to ${ac!.label}` });
+  go(`/inbox/${id}`, `Now a${/^[aeiou]/i.test(now.label) ? "n" : ""} ${now.label}, due ${whenDate(now.due)}. Its checklist follows the new type.`);
 }
 
 export async function reviewedAction(f: FormData) {
@@ -76,16 +78,37 @@ export async function ignoreAction(f: FormData) {
     const shared = await ignoreEmail(id, u, c);
     await audit({ actor: u.username, action: "email.ignored", entityType: "email", entityId: id, summary: shared ? "Ignored; its shared task stays open" : "Ignored; its task was cancelled" }, c);
   });
-  go("/inbox", "Ignored");
+  go("/inbox", "Ignored. Restore it from the Ignored tab if that was a mistake.");
+}
+
+export async function restoreAction(f: FormData) {
+  const u = await requirePerm("write");
+  const id = Number(f.get("id"));
+  const reopened = await tx(async (c) => {
+    const t = await emailTask(id, c);
+    if (t.ownerId && !mayActOn(u, t.ownerId)) throw new Forbidden("That email's task belongs to someone else.");
+    const r = await restoreEmail(id, c);
+    await audit({ actor: u.username, action: "email.restored", entityType: "email", entityId: id, summary: r ? "Restored to triage; its task reopened" : "Restored to triage" }, c);
+    return r;
+  });
+  go(`/inbox/${id}`, reopened ? "Back in triage, and its task is open again." : "Back in triage.");
 }
 
 /** Send a reply and record it on the client. Without SMTP_URL it is only recorded, and the message says so. */
+/**
+ * Reply to an inbound email, from the email or from its task (UX-043). `from=task` returns to the task;
+ * `wait=1` also puts the task on hold for the client's answer. With outbound email off nothing is sent,
+ * and every message says so (UX-057).
+ */
 export async function replyAction(f: FormData) {
   const u = await requirePerm("write");
   const id = Number(f.get("id"));
   const body = String(f.get("body") ?? "").trim();
   const e = await one<{ client_id: number | null; activity_id: number | null; subject: string; original_from_addr: string | null; from_addr: string; message_id: string }>("SELECT client_id, activity_id, subject, original_from_addr, from_addr, message_id FROM emails WHERE id = $1", [id]);
-  if (!e || !body) fail(`/inbox/${id}`, "Nothing to send");
+  const fromTask = f.get("from") === "task" && e?.activity_id;
+  const back = fromTask ? `/tasks/${e!.activity_id}` : `/inbox/${id}`;
+  const done = fromTask ? `${back}?replied=1` : back;
+  if (!e || !body) fail(back, "Write the reply first.");
   const to = e!.original_from_addr ?? e!.from_addr;
   const subject = `Re: ${e!.subject.replace(/^(re|fwd?|fw):\s*/i, "")}`;
   const sending = emailEnabled();
@@ -98,14 +121,26 @@ export async function replyAction(f: FormData) {
       console.error("reply failed", err);
       // The redirect loses the form, so the text waits on the task for another try.
       await db.query("INSERT INTO activity_notes (activity_id, client_id, author_id, kind, body) VALUES ($1,$2,$3,'note',$4)", [e!.activity_id, e!.client_id, u.id, `Reply to ${to} was NOT sent: ${body}`]);
-      redirect(`/inbox/${id}?error=${encodeURIComponent(`The reply to ${to} was not sent. Your text is saved in the task notes. Try again, or send it from your own mailbox.`)}`);
+      fail(back, `The reply to ${to} was not sent. Your text is saved in the task notes. Try again, or send it from your own mailbox.`);
     }
   }
+  // A reply that wasn't sent is recorded as a draft everywhere it shows, so nobody later reads it as delivered (UX-057).
   await db.query(`INSERT INTO emails (message_id, direction, from_addr, from_name, to_addrs, subject, body_text, client_id, status, source, received_at, routed_user_id)
-                  VALUES ($1,'outbound',$2,$3,$4,$5,$6,$7,'actioned','outbound',now(),$8)`,
-    [messageId, `${u.inbox_alias}@${process.env.INBOUND_EMAIL_DOMAIN || "siryous.local"}`, u.full_name, [to], subject, body, e!.client_id, u.id]);
-  await db.query("INSERT INTO activity_notes (activity_id, client_id, author_id, kind, body) VALUES ($1,$2,$3,'email_out',$4)", [e!.activity_id, e!.client_id, u.id, `Reply to ${to}: ${body}`]);
-  go(`/inbox/${id}`, sending ? `Reply sent to ${to}` : "Reply logged (sending turns on when SMTP_URL is configured)");
+                  VALUES ($1,'outbound',$2,$3,$4,$5,$6,$7,'actioned',$9,now(),$8)`,
+    [messageId, `${u.inbox_alias}@${process.env.INBOUND_EMAIL_DOMAIN || "siryous.local"}`, u.full_name, [to], sending ? subject : `[Not sent] ${subject}`, body, e!.client_id, u.id, sending ? "outbound" : "logged"]);
+  await db.query("INSERT INTO activity_notes (activity_id, client_id, author_id, kind, body) VALUES ($1,$2,$3,$4,$5)",
+    [e!.activity_id, e!.client_id, u.id, sending ? "email_out" : "note", sending ? `Reply to ${to}: ${body}` : `Not sent: reply drafted for ${to}: ${body}`]);
+  const said = sending ? `Reply sent to ${to}` : `Reply logged, not sent: outbound email isn't connected. Send it to ${to} from your own mailbox`;
+  if (fromTask && f.get("wait") === "1") {
+    const task = await one<{ owner_id: number | null; status: string }>("SELECT owner_id, status FROM activities WHERE id = $1", [e!.activity_id]);
+    if (task && (task.status === "open" || task.status === "waiting") && mayActOn(u, task.owner_id)) {
+      const days = await getSetting<Record<string, number>>("waiting_followup_days", { client: 3, carrier: 5, internal: 2, other: 3 });
+      const until = addDays(todayISO(), days.client ?? 3);
+      await setWaiting(e!.activity_id!, u, "client", until, sending ? "Replied by email" : "Reply logged (not sent)");
+      go(done, `${said}. Waiting on the client until ${whenDate(until)}.`);
+    }
+  }
+  go(done, said);
 }
 
 /** The test-intake form: build an email and run it through the same pipeline as the webhook. */

@@ -24,7 +24,7 @@ async function closeTask(f: FormData, outcome: string): Promise<boolean> {
 }
 
 /** The flash after a task shortcut: when the task closed, it offers the way on (UX-022). */
-const finished = (msg: string, closed: boolean) => (closed ? `${msg}. The task is closed. ${NEXT_TASK}` : msg);
+const finished = (msg: string, closed: boolean) => (closed ? `${msg.replace(/\.$/, "")}. The task is closed. ${NEXT_TASK}` : msg);
 
 const CARRIER_FOLLOW_UP_DAYS = 5;
 
@@ -68,6 +68,14 @@ export async function createPolicyAction(_: FormState, f: FormData): Promise<For
   }
 }
 
+/** The invoice (or credit) an issued transaction created, worded for the message, with its id for the PDF link (UX-054). */
+async function invoiceFor(txId: number): Promise<{ text: string; q: string }> {
+  const i = await one<{ id: number; invoice_number: string; total: string }>("SELECT id, invoice_number, total FROM invoices WHERE transaction_id = $1 AND status <> 'void' ORDER BY id DESC LIMIT 1", [txId]);
+  if (!i) return { text: "", q: "" };
+  const amt = Number(i.total);
+  return { text: ` ${amt < 0 ? "Credit" : "Invoice"} ${i.invoice_number} for $${Math.abs(amt).toFixed(2)} created.`, q: `?inv=${i.id}` };
+}
+
 export async function endorseAction(_: FormState, f: FormData): Promise<FormState> {
   const u = await requirePerm("write");
   const id = Number(f.get("id"));
@@ -80,7 +88,7 @@ export async function endorseAction(_: FormState, f: FormData): Promise<FormStat
   } catch (err) {
     return rejected(f, (err as Error).message);
   }
-  if (issueNow) return go(`/policies/${id}`, "msg", finished("Endorsement issued", await closeTask(f, `Endorsement: ${description}`)));
+  if (issueNow) { const inv = await invoiceFor(txId); return go(`/policies/${id}${inv.q}`, "msg", finished(`Endorsement issued.${inv.text}`, await closeTask(f, `Endorsement: ${description}`))); }
   const until = await waitOnCarrier(f, u, txId);
   return go(`/policies/${id}`, "msg", until ? `Endorsement pending. The task waits on the carrier until ${whenDate(until)}. ${NEXT_TASK}` : "Endorsement recorded — pending the carrier's confirmation");
 }
@@ -97,7 +105,8 @@ export async function issueTxAction(f: FormData) {
   const taskId = await taskWaitingOnTransaction(txId);
   if (taskId && issued) await completeTask(taskId, u, "Carrier issued the endorsement");
   if (taskId && !issued) await resumeTask(taskId, u);
-  go(`/policies/${Number(f.get("id"))}`, "msg", issued ? finished("Issued", !!taskId) : taskId ? "Marked not issued. The task is back in the queue." : "Marked not issued");
+  const inv = issued ? await invoiceFor(txId) : { text: "", q: "" };
+  go(`/policies/${Number(f.get("id"))}${inv.q}`, "msg", issued ? finished(`Issued.${inv.text}`, !!taskId) : taskId ? "Marked not issued. The task is back in the queue." : "Marked not issued");
 }
 
 export async function policyNumberAction(f: FormData) {
@@ -121,19 +130,18 @@ export async function markIssuedAction(f: FormData) {
   go(`/policies/${Number(f.get("id"))}`, "msg", "Carrier policy received — policy is in force");
 }
 
-export async function cancelAction(f: FormData) {
+/** useActionState: a refusal returns the form as typed, task still attached, so a corrected save closes it (UX-009). */
+export async function cancelAction(_: FormState, f: FormData): Promise<FormState> {
   const u = await requirePerm("write");
   const id = Number(f.get("id"));
   const pending = f.get("pending") === "on";
   try {
     await cancelPolicy(id, { date: String(f.get("cancel_date")), reason: String(f.get("reason")), method: String(f.get("method") || "Pro rata"), returnPremium: n(f, "return_premium"), pending }, u);
   } catch (err) {
-    // Back to the same form with the task still attached, so a corrected save closes it (UX-009).
-    const task = f.get("task_id") ? `&task=${f.get("task_id")}` : "";
-    go(`/policies/${id}?action=${f.get("from_nonpay") ? "nonpay" : "cancel"}${task}`, "error", (err as Error).message);
+    return rejected(f, (err as Error).message);
   }
   const closed = await closeTask(f, pending ? "Non-pay notice recorded" : `Cancelled: ${String(f.get("reason"))}`);
-  go(`/policies/${id}`, "msg", finished(pending ? "Pending cancellation recorded — reminders will follow" : "Policy cancelled", closed));
+  return go(`/policies/${id}`, "msg", finished(pending ? "Pending cancellation recorded — reminders will follow" : "Policy cancelled", closed));
 }
 
 export async function confirmNonpayAction(f: FormData) {
@@ -163,6 +171,8 @@ export async function reinstateAction(f: FormData) {
 export async function renewAction(f: FormData) {
   const u = await requirePerm("write");
   const id = Number(f.get("id"));
+  // The renewal premium starts blank (UX-045), so a blank one is refused here too, not saved as $0.
+  if (!(n(f, "premium") > 0)) go(`/policies/${id}?tab=renewal`, "error", "Enter the renewal premium from the carrier's offer. Nothing was saved.");
   try {
     // Moving carriers without touching the suggested rate means the new carrier's new-business rate, not the old carrier's renewal rate (CR-010).
     const carrierId = Number(f.get("carrier_id"));
@@ -181,10 +191,14 @@ export async function renewalStageAction(f: FormData) {
   const u = await requirePerm("write");
   const id = Number(f.get("id"));
   const stage = String(f.get("stage"));
-  await setRenewalStage(id, stage, String(f.get("reason") ?? "").trim() || null, u);
+  const reason = String(f.get("reason") ?? "").trim();
+  // The reason is the E&O record of the decision, so these stages need one (UX-049).
+  if (!reason && (stage === "remarketing" || stage === "lost" || stage === "non_renewed")) go(`/policies/${id}?tab=renewal`, "error", "Say why: this is the E&O record of the decision.");
+  await setRenewalStage(id, stage, reason || null, u);
+  let closed: string[] = [];
   if (stage === "lost" || stage === "non_renewed") {
-    await db.query(`UPDATE activities SET status = 'done', outcome = $2, completed_at = now(), completed_by_id = $3 WHERE policy_id = $1 AND code IN ('REN-REVIEW','REN-PROC','REN-REMKT') AND status IN ('open','waiting')`,
-      [id, stage === "lost" ? "Renewal lost" : "Carrier non-renewed", u.id]);
+    closed = (await db.query<{ subject: string }>(`UPDATE activities SET status = 'done', outcome = $2, completed_at = now(), completed_by_id = $3 WHERE policy_id = $1 AND code IN ('REN-REVIEW','REN-PROC','REN-REMKT') AND status IN ('open','waiting') RETURNING subject`,
+      [id, stage === "lost" ? "Renewal lost" : "Carrier non-renewed", u.id])).rows.map((r) => r.subject);
   }
   if (stage === "remarketing") {
     const p = await one<{ client_id: number; policy_number: string; lob: string; account_manager_id: number | null; name: string }>("SELECT p.client_id, p.policy_number, p.lob, p.account_manager_id, c.name FROM policies p JOIN clients c ON c.id = p.client_id WHERE p.id = $1", [id]);
@@ -192,7 +206,8 @@ export async function renewalStageAction(f: FormData) {
     await createActivity({ code: "REN-REMKT", subject: `Remarket ${p!.name} ${lobLabel(p!.lob)} ${p!.policy_number}`, description: String(f.get("reason") ?? "") || null, ownerId: p!.account_manager_id ?? u.id,
       createdById: u.id, clientId: p!.client_id, policyId: id, source: "manual", autoKey: `ren-remkt:${id}`, actor: u.username });
   }
-  go(`/policies/${id}?tab=renewal`, "msg", "Renewal stage updated");
+  const label = stage === "lost" ? "Marked lost" : stage === "non_renewed" ? "Marked non-renewed" : stage === "remarketing" ? "Remarketing started; a remarket task was created" : "Renewal stage updated";
+  go(`/policies/${id}?tab=renewal`, "msg", closed.length ? `${label}. Closed: ${closed.map((c) => `“${c}”`).join(", ")}.` : `${label}.`);
 }
 
 export async function policyCheckAction(f: FormData) {
@@ -213,7 +228,7 @@ export async function policyCheckAction(f: FormData) {
       "Coverages:", ...covs.map((c) => `- ${c.description}: ${c.limit_text ?? ""}${c.deductible_text ? `, deductible ${c.deductible_text}` : ""}`), "Scheduled items:", ...items.map((i) => `- ${i.label}`),
       "Additional interests:", ...ints.map((i) => `- ${i.role}: ${i.name}`)].join("\n");
     const r = await checkPolicyAI(Buffer.from(await file.arrayBuffer()), record);
-    if (!r) go(`/policies/${id}?tab=check`, "error", "AI policy check needs ANTHROPIC_API_KEY (or the request failed). Record the check manually below.");
+    if (!r) go(`/policies/${id}?tab=check`, "error", "The automatic policy check isn't available right now (not set up, or the request failed). Record the check by hand below.");
     summary = r!.overall === "matches" ? `Claude: policy matches the agency record. ${r!.summary}` : `Claude found ${r!.discrepancies.length} discrepanc${r!.discrepancies.length === 1 ? "y" : "ies"}: ${r!.discrepancies.map((d) => `${d.field} (${d.severity}): record "${d.ams_value}" vs policy "${d.document_value}". ${d.note}`).join(" | ")}`;
     const { createHash } = await import("node:crypto");
     const data = Buffer.from(await file.arrayBuffer());

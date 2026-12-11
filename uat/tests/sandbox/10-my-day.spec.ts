@@ -125,7 +125,8 @@ test("complete in focus view with an outcome and a follow-up", async ({ as }) =>
   await field(page, "outcome").fill("Spoke with the insured, all sorted");
   await field(page, "follow_up_days").selectOption("3");
   await page.getByRole("button", { name: "Done", exact: true }).click();
-  await expectFlash(page, `Done — follow-up set for ${nice(addDays(today, 3))}`);
+  // UX-006: the bar names the finished task and carries Undo.
+  await expectFlash(page, `Completed “${subject}”. Follow-up set for ${nice(addDays(today, 3))}`);
   await expect(page.getByText(/Completed .* by Marisol Rivera — Spoke with the insured/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Finish this task" }), "a finished task offers no more actions").toHaveCount(0);
   await page.goto(`/tasks?q=${encodeURIComponent(subject)}`);
@@ -138,7 +139,7 @@ test("Done & next goes straight to the next task", async ({ as }) => {
   const id = await newTask(page, subject, { due: today });
   await page.goto(`/tasks/${id}`);
   await page.getByRole("button", { name: "Done & next →" }).click();
-  await expectFlash(page, "Done. Here's your next task.");
+  await expectFlash(page, `Completed “${subject}”. Here's your next task.`);
   await expect(page.getByText("Focus mode · your top task")).toBeVisible();
   await expect(page.getByRole("heading", { name: subject }), "it moved on from the finished task").toHaveCount(0);
 });
@@ -228,7 +229,10 @@ test("reassign, reprioritize and cancel from the task", async ({ as }) => {
   await page.getByText("Reassign, reprioritize, cancel").click();
   await page.locator("form", { has: page.getByRole("button", { name: "Reassign" }) }).locator('[name="owner_id"]').selectOption({ label: "Kayla Owens" });
   await page.getByRole("button", { name: "Reassign" }).click();
-  await expectFlash(page, "Reassigned");
+  // UX-066: handing off your own task moves you on to your next one, naming who has it, with Undo.
+  await expectFlash(page, `Reassigned “${subject}” to Kayla Owens.`);
+  await expect(page.getByRole("status").getByRole("button", { name: "Undo" })).toBeVisible();
+  await page.goto(`/tasks/${id}`);
   await expect(page.getByText("· Kayla Owens")).toBeVisible();
   await expect(page.getByText("Reassigned to Kayla Owens")).toBeVisible();
   const csr = await as("kowens");
@@ -292,11 +296,11 @@ test("a task on a client, with a policy, shows on that client", async ({ as }) =
   const [client] = [val("select c.id from clients c join policies p on p.client_id = c.id and p.status = 'active' where c.account_manager_id = (select id from users where username = 'mrivera') order by c.id limit 1")];
   const subject = `UAT on client ${tag()}`;
   await page.goto("/tasks/new");
+  // UX-037: picking the client lists its policies; there's no Load step.
   await pickClient(page, client);
-  await page.getByRole("button", { name: "Load policies" }).click();
-  await expect(page).toHaveURL(new RegExp(`client=${client}`));
   await field(page, "subject").fill(subject);
   const policy = page.locator('select[name="policy_id"] option:not([value=""])').first();
+  await expect(policy).toBeAttached();
   await field(page, "policy_id").selectOption((await policy.getAttribute("value"))!);
   await page.getByRole("button", { name: "Create task" }).click();
   await expectFlash(page, "Task created");

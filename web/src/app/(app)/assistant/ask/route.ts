@@ -37,7 +37,7 @@ export async function POST(req: Request) {
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const send = (e: unknown) => { if (!gone) { try { controller.enqueue(encoder.encode(JSON.stringify(e) + "\n")); } catch { gone = true; } } };
-      if (!assistantConfigured() || !aiEnabled()) { send({ type: "error", message: "The AI Assistant needs an Anthropic API key on this server (ANTHROPIC_API_KEY)." }); controller.close(); return; }
+      if (!assistantConfigured() || !aiEnabled()) { send({ type: "error", message: "The AI Assistant isn't set up yet: ask your administrator." }); controller.close(); return; }
       if (allowed.assistant === false) { send({ type: "error", message: "An administrator has turned the AI Assistant off in Admin > Settings." }); controller.close(); return; }
       const asked = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM assistant_log WHERE username = $1 AND asked_at > now() - interval '1 hour'", [user.username]).then((r) => r.rows[0].n).catch(() => 0);
       const slot = startQuestion(user.id, Date.now(), asked);

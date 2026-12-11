@@ -4,7 +4,7 @@ import { NotInMvp } from "@/components/not-mvp";
 import { Card, Flash, PageHeader, Stat, Status, Table, cls } from "@/components/ui";
 import { aging, balances, carrierPayables, sweepable } from "@/lib/accounting";
 import { one, q } from "@/lib/db";
-import { money, todayISO } from "@/lib/format";
+import { money, todayISO, usDate } from "@/lib/format";
 
 export const metadata = { title: "Accounting" };
 
@@ -35,7 +35,7 @@ export default async function Accounting({ searchParams }: { searchParams: Promi
       <div className="grid gap-5 lg:grid-cols-2">
         <Card title="Carrier payables (agency bill, collected)" action={<Link href="/accounting/payables" className={cls.link}>Pay statements</Link>}>
           <Table head={["Carrier", { label: "Items", num: true }, "Oldest", { label: "Owed", num: true }]} empty="Nothing collected is waiting to be paid.">
-            {payables.map((p) => <tr key={p.carrier_id}><td className={cls.td}>{p.carrier}</td><td className={cls.num}>{p.lines}</td><td className={`${cls.td} text-xs`}>{p.oldest}</td><td className={cls.num}>{money(p.owed, true)}</td></tr>)}
+            {payables.map((p) => <tr key={p.carrier_id}><td className={cls.td}>{p.carrier}</td><td className={cls.num}>{p.lines}</td><td className={`${cls.td} text-xs`}>{usDate(p.oldest)}</td><td className={cls.num}>{money(p.owed, true)}</td></tr>)}
           </Table>
         </Card>
         <Card title="Direct bill statements to reconcile" action={<Link href="/accounting/commissions" className={cls.link}>All statements</Link>}>

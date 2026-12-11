@@ -8,7 +8,7 @@ import { Submit } from "@/components/submit";
 import { Card, Flash, PageHeader, Pill, Table, cls } from "@/components/ui";
 import { ACCOUNT_LABEL, type Account } from "@/lib/accounting";
 import { one, q } from "@/lib/db";
-import { money, todayISO } from "@/lib/format";
+import { money, todayISO, usDate } from "@/lib/format";
 import { can, currentUser } from "@/lib/user";
 
 export const metadata = { title: "Ledger & export" };
@@ -43,7 +43,7 @@ export default async function Ledger({ searchParams }: { searchParams: Promise<{
         <div className="space-y-5 lg:col-span-2">
           <form className="flex items-end gap-2"><label className="text-sm text-slate-600">Month <input name="month" type="month" defaultValue={month} className={`${cls.inputInline} w-auto`} /></label><button className={cls.btn}>Show</button></form>
           <Card title={`Summary · ${month}`}><Table head={["Account", { label: "Debits", num: true }, { label: "Credits", num: true }, { label: "Net", num: true }]} empty="No postings this month.">{summary.map((s) => <tr key={s.account}><td className={cls.td}>{ACCOUNT_LABEL[s.account]}</td><td className={cls.num}>{money(s.debit, true)}</td><td className={cls.num}>{money(s.credit, true)}</td><td className={cls.num}>{money(Number(s.debit) - Number(s.credit), true)}</td></tr>)}{summary.length > 0 && <tr className="bg-slate-50/60 font-medium"><td className={cls.td}>Total</td><td className={cls.num}>{money(debits, true)}</td><td className={cls.num}>{money(credits, true)}</td><td className={cls.num}><BalanceMark off={debits - credits} /></td></tr>}</Table></Card>
-          <Card title="Journals"><Table head={["Date", "Journal", "Memo", { label: "Amount", num: true }]}>{journals.map((j) => <tr key={j.journal}><td className={`${cls.td} text-xs`}>{j.entry_date}</td><td className={`${cls.td} font-mono text-[11px] text-slate-500`}>{j.journal}</td><td className={`${cls.td} text-xs`}>{j.memo}</td><td className={`${cls.num} text-xs`}>{money(j.amount, true)}</td></tr>)}</Table><Pager at={at} href={(page) => qs(sp, { page: String(page) })} label="Journal pages" /></Card>
+          <Card title="Journals"><Table head={["Date", "Journal", "Memo", { label: "Amount", num: true }]}>{journals.map((j) => <tr key={j.journal}><td className={`${cls.td} text-xs`}>{usDate(j.entry_date)}</td><td className={`${cls.td} font-mono text-[11px] text-slate-500`}>{j.journal}</td><td className={`${cls.td} text-xs`}>{j.memo}</td><td className={`${cls.num} text-xs`}>{money(j.amount, true)}</td></tr>)}</Table><Pager at={at} href={(page) => qs(sp, { page: String(page) })} label="Journal pages" /></Card>
         </div>
         <div className="space-y-5">
           <Card title="Accounting periods"><Table head={["Month", { label: "Entries", num: true }, "Status", ""]}>{periods.map((p) => <tr key={p.period}><td className={`${cls.td} text-xs`}>{p.period}</td><td className={`${cls.num} text-xs`}>{p.entries}</td><td className={cls.td}>{p.locked ? <Pill tone="slate">locked</Pill> : <Pill tone="green">open</Pill>}</td>

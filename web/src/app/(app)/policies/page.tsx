@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { daysLeft } from "@/lib/priority";
 import { Card, Empty, PageHeader, Status, Tabs, cls } from "@/components/ui";
 import { NotInMvp } from "@/components/not-mvp";
 import { Pager } from "@/components/pager";
 import { one, q } from "@/lib/db";
-import { daysBetween, money, todayISO } from "@/lib/format";
+import { daysBetween, money, todayISO, usDate } from "@/lib/format";
 import { paging } from "@/lib/paging";
 import { LOBS, lobLabel } from "@/lib/ref";
 import { activeUsers, currentUser } from "@/lib/user";
@@ -57,10 +58,10 @@ export default async function Policies({ searchParams }: { searchParams: Promise
             <tbody className="divide-y divide-slate-100">{rows.map((r) => {
               const left = daysBetween(today, r.expiration_date);
               return <tr key={r.id} className="hover:bg-slate-50/70">
-                <td className={cls.td}><Link href={`/policies/${r.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{r.policy_number}</Link><div className="text-[11px] text-slate-400">{r.new_renewal}{r.bill_mode === "agency" ? " · agency bill" : ""}</div></td>
+                <td className={cls.td}><Link href={`/policies/${r.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{r.policy_number}</Link><div className="text-[11px] text-slate-500">{r.new_renewal}{r.bill_mode === "agency" ? " · agency bill" : ""}</div></td>
                 <td className={cls.td}><Link href={`/clients/${r.client_id}`} className="hover:underline">{r.client_name}</Link></td>
                 <td className={cls.td}>{lobLabel(r.lob)}</td><td className={`${cls.td} text-xs`}>{r.carrier}</td>
-                <td className={`${cls.td} text-xs tabular-nums`}>{r.effective_date} → {r.expiration_date}{["active", "pending_cancel"].includes(r.status) && left <= 60 && <span className={`ml-1 ${left <= 30 ? "text-rose-600" : "text-amber-600"}`}>({left}d)</span>}</td>
+                <td className={`${cls.td} text-xs tabular-nums`}>{usDate(r.effective_date)} → {usDate(r.expiration_date)}{["active", "pending_cancel"].includes(r.status) && left <= 60 && <span className={`ml-1 ${left <= 30 ? "text-rose-600" : "text-amber-600"}`}>({daysLeft(left)})</span>}</td>
                 <td className={cls.num}>{money(r.premium)}</td><td className={`${cls.td} text-xs`}>{r.am}</td>
                 <td className={cls.td}><Status s={r.status} />{status === "unchecked" && <div className="text-[11px] text-amber-600">not checked</div>}</td>
               </tr>;

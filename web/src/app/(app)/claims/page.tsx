@@ -3,7 +3,7 @@ import { pageOf, paging } from "@/lib/paging";
 import Link from "next/link";
 import { Card, Empty, PageHeader, Stat, Status, Tabs, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
-import { daysBetween, todayISO } from "@/lib/format";
+import { daysBetween, todayISO, usDate } from "@/lib/format";
 import { lobLabel } from "@/lib/ref";
 import { qs } from "@/lib/url";
 
@@ -33,7 +33,7 @@ export default async function Claims({ searchParams }: { searchParams: Promise<R
           <tbody className="divide-y divide-slate-100">{rows.map((r) => { const stale = r.status === "open" && r.last_touch ? daysBetween(new Date(r.last_touch), today) : null; return <tr key={r.id} className="hover:bg-slate-50/70">
             <td className={cls.td}><Link href={`/claims/${r.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{r.claim_number}</Link><div className={`font-mono text-[11px] ${r.carrier_claim_number ? "text-slate-500" : "text-rose-700"}`}>{r.carrier_claim_number ?? (r.submitted ? "" : "not reported")}</div></td>
             <td className={cls.td}><Link href={`/clients/${r.client_id}`} className="hover:underline">{r.client_name}</Link></td><td className={cls.td}>{r.kind}</td>
-            <td className={`${cls.td} text-xs`}>{r.loss_date}</td><td className={`${cls.td} text-xs`}>{r.lob ? lobLabel(r.lob) : "—"}<div className="font-mono text-[11px] text-slate-400">{r.policy_number}</div></td>
+            <td className={`${cls.td} text-xs`}>{usDate(r.loss_date)}</td><td className={`${cls.td} text-xs`}>{r.lob ? lobLabel(r.lob) : "—"}<div className="font-mono text-[11px] text-slate-500">{r.policy_number}</div></td>
             <td className={`${cls.td} text-xs`}>{r.adjuster_name ?? "—"}</td><td className={`${cls.td} text-xs ${stale !== null && stale > 14 ? "text-rose-600" : ""}`}>{stale !== null ? `${stale}d ago` : "—"}</td><td className={cls.td}><Status s={r.status} /></td>
           </tr>; })}</tbody></table></div>}
         <Pager at={at} href={(page) => qs(sp, { page: String(page) })} label="Claim pages" />

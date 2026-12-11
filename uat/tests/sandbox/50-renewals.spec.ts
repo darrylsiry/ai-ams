@@ -5,17 +5,26 @@ import { test, expect, expectFlash, field, idFrom, sql, val, saveState, need, T,
 const MINE = "(select id from users where username = 'mrivera')";
 const summary = (page: Page, label: string) => page.locator("dl > div").filter({ has: page.locator("dt", { hasText: new RegExp(`^${label}$`) }) }).locator("dd");
 
-/** A first-term policy of hers that's due for renewal, optionally with an issued certificate on it. */
+/**
+ * A first-term policy of hers that's due for renewal, optionally with an issued certificate on it.
+ * The seed's dates move with the calendar: on a day when every due policy has a certificate, a test
+ * that doesn't care about certificates takes one that has.
+ */
 function duePolicy(withCert: boolean, skip: string[] = []) {
-  const rows = sql(`SELECT p.id, p.policy_number, p.premium, p.expiration_date, c.name, c.id FROM policies p JOIN clients c ON c.id = p.client_id
+  const rows = dueRows(withCert, skip);
+  const found = rows.length || withCert ? rows : dueRows(null, skip);
+  expect(found.length, `a seeded policy due for renewal (certificate: ${withCert})`).toBe(1);
+  const [id, number, premium, expires, client, clientId] = found[0];
+  return { id, number, premium: Number(premium), expires, client, clientId };
+}
+
+function dueRows(withCert: boolean | null, skip: string[]) {
+  return sql(`SELECT p.id, p.policy_number, p.premium, p.expiration_date, c.name, c.id FROM policies p JOIN clients c ON c.id = p.client_id
     WHERE p.status = 'active' AND p.prior_policy_id IS NULL AND p.renewal_policy_id IS NULL AND p.renewal_stage NOT IN ('renewed','lost','non_renewed')
       AND coalesce(p.renewal_owner_id, p.account_manager_id) = ${MINE} AND p.expiration_date BETWEEN current_date + 10 AND current_date + 90
       ${skip.length ? `AND p.id NOT IN (${skip.join(",")})` : ""}
-      AND ${withCert ? "" : "NOT "}EXISTS (SELECT 1 FROM certificate_policies cp JOIN certificates ce ON ce.id = cp.certificate_id WHERE cp.policy_id = p.id AND ce.status = 'issued')
+      ${withCert === null ? "" : `AND ${withCert ? "" : "NOT "}EXISTS (SELECT 1 FROM certificate_policies cp JOIN certificates ce ON ce.id = cp.certificate_id WHERE cp.policy_id = p.id AND ce.status = 'issued')`}
     ORDER BY p.expiration_date LIMIT 1`);
-  expect(rows.length, `a seeded policy due for renewal (certificate: ${withCert})`).toBe(1);
-  const [id, number, premium, expires, client, clientId] = rows[0];
-  return { id, number, premium: Number(premium), expires, client, clientId };
 }
 
 test("the pipeline shows my renewals by stage, with the filters", async ({ as }) => {
@@ -41,7 +50,9 @@ test("prepare: the renewal tab starts from the expiring term", async ({ as }) =>
   await page.locator(`a[href="/policies/${p.id}?tab=renewal"]`).click();
   await expect(page.getByRole("heading", { name: "Renew this policy" })).toBeVisible();
   await expect(field(page, "effective_date"), "starts the day the old term ends").toHaveValue(p.expires);
-  await expect(field(page, "premium")).toHaveValue(p.premium.toFixed(2));
+  // UX-045: the renewal premium starts blank, with the expiring premium beside it to compare.
+  await expect(field(page, "premium")).toHaveValue("");
+  await expect(page.getByText(`Expiring $${Math.round(p.premium).toLocaleString("en-US")}`)).toBeVisible();
   await expect(field(page, "policy_number")).not.toHaveValue("");
 });
 
@@ -125,7 +136,8 @@ test("a lost renewal leaves the pipeline, with its reason and its work closed", 
   await field(page, "stage").selectOption("lost");
   await field(page, "reason").fill("Went with a direct writer");
   await page.getByRole("button", { name: "Update stage" }).click();
-  await expectFlash(page, "Renewal stage updated");
+  // UX-049: the message says what happened and names the work it closed.
+  await expectFlash(page, "Marked lost.");
   await page.goto("/renewals?days=120");
   await expect(page.locator(`a[href="/policies/${p.id}?tab=renewal"]`)).toHaveCount(0);
   expect(val(`select count(*) from activities where policy_id = ${p.id} and code in ('REN-REVIEW','REN-PROC','REN-REMKT') and status in ('open','waiting')`)).toBe("0");

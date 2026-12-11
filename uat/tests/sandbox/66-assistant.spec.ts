@@ -10,10 +10,13 @@ test.describe("AI Assistant, with no key", () => {
     await page.goto("/");
     await page.locator("aside").getByRole("link", { name: "AI Assistant" }).click();
     await expect(page.getByRole("heading", { name: "AI Assistant", exact: true })).toBeVisible();
-    await expect(page.getByText("The AI Assistant isn't set up on this server yet")).toBeVisible();
+    // UX-067: it says who can fix it, not which setting to set.
+    await expect(page.getByText("The AI Assistant isn't set up yet: ask your administrator")).toBeVisible();
+    await expect(page.getByText(/ANTHROPIC_API_KEY/)).toHaveCount(0);
     await expect(page.getByRole("textbox", { name: "Ask the AI Assistant" })).toBeDisabled();
     await page.goto("/");
-    await expect(page.getByRole("textbox", { name: "Ask the AI Assistant" })).toBeDisabled();
+    // UX-064: My Day doesn't show a box that can't be used.
+    await expect(page.getByRole("textbox", { name: "Ask the AI Assistant" })).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Priority queue" })).toBeVisible();
   });
 
@@ -26,7 +29,7 @@ test.describe("AI Assistant, with no key", () => {
       return { status: r.status, text: await r.text() };
     });
     expect(res.status).toBe(200);
-    expect(res.text).toContain("needs an Anthropic API key");
+    expect(res.text).toContain("The AI Assistant isn't set up yet");
     expect(val("select count(*) from assistant_log")).toBe(before);
   });
 
@@ -88,7 +91,8 @@ test.describe("AI Assistant, with no key", () => {
 
 test.describe("My Day layout", () => {
   const measure = (page: import("@playwright/test").Page) => page.evaluate(() => {
-    const tiles = [...document.querySelectorAll("main .grid")].find((g) => /Overdue/.test(g.textContent ?? "") && /Done today/.test(g.textContent ?? ""))!;
+    // The tile grid is display:grid from the sm breakpoint up; below it a one-line strip stands in (UX-059).
+    const tiles = [...document.querySelectorAll("main div")].find((g) => getComputedStyle(g).display === "grid" && /Overdue/.test(g.textContent ?? "") && /Done today/.test(g.textContent ?? "") && !/Priority queue|Team priorities/.test(g.textContent ?? ""))!;
     const boxes = [...tiles.children].map((k) => (k.matches("a") ? k.firstElementChild! : k).getBoundingClientRect());
     const queue = [...document.querySelectorAll("section")].find((s) => /^(Priority queue|Team priorities)/.test(s.textContent ?? ""))!.getBoundingClientRect();
     const side = [...document.querySelectorAll("section")].filter((s) => queue.right < s.getBoundingClientRect().left + 1).map((s) => s.getBoundingClientRect());

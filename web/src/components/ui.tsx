@@ -119,12 +119,13 @@ export function KV({ items, cols = 2 }: { items: [string, React.ReactNode][]; co
 
 export const NEXT_TASK = "Next task →";
 
-export function Flash({ msg, error }: { msg?: string; error?: string }) {
+/** `link` adds a way on to what the message names, such as the invoice an action created (UX-054). */
+export function Flash({ msg, error, link }: { msg?: string; error?: string; link?: { href: string; label: string } | null }) {
   if (!msg && !error) return null;
   const text = error ?? msg!;
   // A message ending in "Next task →" means an action just closed a task: the words become the way on (UX-022).
   const next = !error && text.endsWith(NEXT_TASK);
-  return <div role={error ? "alert" : "status"} className={`mb-4 rounded-md px-3 py-2 text-sm ${error ? "bg-rose-50 text-rose-800 ring-1 ring-rose-200" : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"}`}>{next ? <>{text.slice(0, -NEXT_TASK.length)} <Link href="/tasks/next" className="font-medium underline">{NEXT_TASK}</Link></> : text}</div>;
+  return <div role={error ? "alert" : "status"} className={`mb-4 rounded-md px-3 py-2 text-sm ${error ? "bg-rose-50 text-rose-800 ring-1 ring-rose-200" : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200"}`}>{next ? <>{text.slice(0, -NEXT_TASK.length)} <Link href="/tasks/next" className="font-medium underline">{NEXT_TASK}</Link></> : text}{!error && link && <> <a href={link.href} className="font-medium underline">{link.label}</a></>}</div>;
 }
 
 export function Tabs({ tabs, current }: { tabs: { key: string; label: string; href: string; count?: number }[]; current: string }) {
@@ -159,6 +160,16 @@ export function Table({ head, children, empty }: { head: (React.ReactNode | { la
   );
 }
 
-export function Field({ label, children, hint, className = "" }: { label: string; children: React.ReactNode; hint?: string; className?: string }) {
-  return <label className={`block ${className}`}><span className={cls.label}>{label}</span><div className="mt-1">{children}</div>{hint && <span className="mt-1 block text-[11px] text-slate-500">{hint}</span>}</label>;
+/** True when a required input sits anywhere in what was passed (not inside another component's own markup). */
+function hasRequired(node: React.ReactNode): boolean {
+  if (Array.isArray(node)) return node.some(hasRequired);
+  if (!node || typeof node !== "object" || !("props" in node)) return false;
+  const props = (node as { props: { required?: unknown; children?: React.ReactNode } }).props;
+  return props.required === true || hasRequired(props.children);
+}
+
+/** A labelled field. A required input inside it (or `required`) puts a "Required" tag by the label (UX-058). */
+export function Field({ label, children, hint, className = "", required }: { label: string; children: React.ReactNode; hint?: string; className?: string; required?: boolean }) {
+  const must = required ?? hasRequired(children);
+  return <label className={`block ${className}`}><span className={cls.label}>{label}{must && <span aria-hidden className="ml-1.5 text-[10px] font-medium normal-case tracking-normal text-rose-700">· Required</span>}</span><div className="mt-1">{children}</div>{hint && <span className="mt-1 block text-[11px] text-slate-500">{hint}</span>}</label>;
 }

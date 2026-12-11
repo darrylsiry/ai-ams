@@ -4,7 +4,7 @@ import Link from "next/link";
 import { NotInMvp } from "@/components/not-mvp";
 import { Card, PageHeader, Pill, Stat, Tabs, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
-import { daysBetween, money, todayISO } from "@/lib/format";
+import { daysBetween, money, todayISO, whenDate } from "@/lib/format";
 import { OPP_STAGE_LABEL } from "@/lib/ref";
 import { currentUser } from "@/lib/user";
 import { qs } from "@/lib/url";
@@ -34,8 +34,8 @@ export default async function Sales({ searchParams }: { searchParams: Promise<Re
       <PageHeader title="Sales pipeline" subtitle={`${rows.length} open opportunities · ${money(rows.reduce((s, r) => s + Number(r.est_premium ?? 0), 0))} estimated premium`}
         actions={<><NotInMvp id="PLC-18" /><NotInMvp id="SAL-19" /><Link href="/sales/new" className={cls.btnPrimary}>＋ Opportunity</Link></>} />
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Won this year" value={won!.n} sub={money(won!.premium)} tone="green" />
-        <Stat label="Lost this year" value={won!.lost} />
+        <Link href="/sales/closed?stage=won" className="block rounded-lg hover:ring-2 hover:ring-indigo-200"><Stat label="Won this year" value={won!.n} sub={`${money(won!.premium)} · see the list`} tone="green" /></Link>
+        <Link href="/sales/closed?stage=lost" className="block rounded-lg hover:ring-2 hover:ring-indigo-200"><Stat label="Lost this year" value={won!.lost} sub="see the list" /></Link>
         <Stat label="Hit ratio" value={`${hit.toFixed(0)}%`} sub="won ÷ (won + lost)" />
         <Stat label="Quotes in hand" value={rows.filter((r) => r.quoted > 0).length} sub="opportunities with a quote" tone="indigo" />
       </div>
@@ -56,17 +56,17 @@ export default async function Sales({ searchParams }: { searchParams: Promise<Re
                     <div className="truncate text-xs text-slate-500">{r.name.replace(`${r.client_name} — `, "")}</div>
                     <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500"><span>{r.est_premium ? money(r.est_premium) : "—"} · {r.owner?.split(" ")[0]}</span>
                       {r.subs > 0 && <Pill tone={r.quoted ? "blue" : "slate"}>{r.quoted}/{r.subs} quoted</Pill>}</div>
-                    {d !== null && <div className={`mt-1 text-[11px] ${d < 0 ? "text-rose-600" : "text-slate-400"}`}>target {r.target_date}</div>}
+                    {d !== null && <div className={`mt-1 text-[11px] ${d < 0 ? "text-rose-600" : "text-slate-500"}`}>target {whenDate(r.target_date!)}</div>}
                   </Link>;
                 })}
-                {col.length === 0 && <div className="rounded-md border border-dashed border-slate-300 py-4 text-center text-xs text-slate-400">None</div>}
+                {col.length === 0 && <div className="rounded-md border border-dashed border-slate-300 py-4 text-center text-xs text-slate-500">None</div>}
               </div>
               <Pager compact at={at} href={(page) => qs(sp, { [param]: String(page) })} label={`${OPP_STAGE_LABEL[s]} pages`} />
             </div>
           );
         })}
       </div>
-      <Card className="mt-5" pad><p className="text-xs text-slate-500">Bind a quoted submission to create the policy (the opportunity is marked won and the prospect becomes an insured). Rating and carrier quoting integrations are phase 2.</p></Card>
+      <Card className="mt-5" pad><p className="text-xs text-slate-500">Bind a quoted submission to create the policy (the opportunity is marked won and the prospect becomes an insured). Rating and carrier quoting connections are coming later.</p></Card>
     </div>
   );
 }

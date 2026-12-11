@@ -40,7 +40,7 @@ export default async function UserPage({ params, searchParams }: { params: Promi
           <div className="border-t border-slate-100 p-3"><NotInMvp id="CMP-02" /></div>
         </Card>
         <Card title="Recent sign-ins"><Table head={["When", "Result", "Where"]} empty="Never signed in.">{logins.map((l, i) => <tr key={i}><td className={`${cls.td} text-xs`}>{whenShort(l.occurred_at)}</td><td className={cls.td}>{l.success ? <Pill tone="green">ok</Pill> : <Pill tone="red">failed</Pill>}</td><td className={`${cls.td} text-xs`}>{l.place || l.ip || "—"}</td></tr>)}</Table></Card>
-        <Card title="Recent actions"><ul className="divide-y divide-slate-100">{recent.map((r, i) => <li key={i} className="px-4 py-2 text-xs"><span className="text-slate-400">{whenShort(r.occurred_at)}</span> <span className="font-mono text-slate-500">{r.action}</span><div className="text-slate-700">{r.summary}</div></li>)}</ul></Card>
+        <Card title="Recent actions"><ul className="divide-y divide-slate-100">{recent.map((r, i) => <li key={i} className="px-4 py-2 text-xs"><span className="text-slate-500">{whenShort(r.occurred_at)}</span> <span className="font-mono text-slate-500">{r.action}</span><div className="text-slate-700">{r.summary}</div></li>)}</ul></Card>
       </div>
     </div>
   );

@@ -5,9 +5,10 @@ import { redirect } from "next/navigation";
 import { applyCredit, applyLineMatch, buildProducerStatement, createInvoice, createReceipt, findTermForLine, refundInvoice, matchCommissionLines, payCarrierStatement, payProducerStatement, postCommissionStatement, reverseReceipt, setStatementDeposit, sweepTrust } from "@/lib/accounting";
 import { extractStatementAI } from "@/lib/ai";
 import { audit } from "@/lib/audit";
-import { db, one, tx, type Queryable } from "@/lib/db";
+import { db, one, q, tx, type Queryable } from "@/lib/db";
 import { todayISO } from "@/lib/format";
 import { safeLocalPath } from "@/lib/http";
+import { rejected, type FormState } from "@/lib/form-state";
 import { requirePerm } from "@/lib/user";
 
 const go = (path: string, key: "msg" | "error", text: string): never => { revalidatePath("/accounting", "layout"); redirect(`${path}${path.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(text)}`); };
@@ -16,15 +17,21 @@ async function guard<T>(path: string, fn: () => Promise<T>): Promise<T> {
   try { return await fn(); } catch (err) { if ((err as Error).message?.startsWith("NEXT_REDIRECT")) throw err; return go(path, "error", (err as Error).message); }
 }
 
-export async function receiptAction(f: FormData) {
+/** useActionState: a refusal returns the form as typed (UX-009); success leaves for the client's billing tab. */
+export async function receiptAction(_: FormState, f: FormData): Promise<FormState> {
   const u = await requirePerm("accounting");
   const clientId = Number(f.get("client_id"));
   const amount = money(f.get("amount"));
-  if (!clientId || amount <= 0) go("/accounting/receipts/new", "error", "Pick a client and enter the amount.");
+  if (!clientId || amount <= 0) return rejected(f, "Pick a client and enter an amount above zero.");
   const apply = f.getAll("invoice_ids").map(Number).filter(Boolean);
-  const receiptId = await guard(`/accounting/receipts/new?client=${clientId}`, () => createReceipt({ clientId, amount, method: String(f.get("method") || "check"), reference: String(f.get("reference") || "") || undefined, date: String(f.get("date") || "") || undefined, memo: String(f.get("memo") || "") || undefined, applyTo: apply.length ? apply : undefined }, u));
+  let receiptId: number;
+  try {
+    receiptId = await createReceipt({ clientId, amount, method: String(f.get("method") || "check"), reference: String(f.get("reference") || "") || undefined, date: String(f.get("date") || "") || undefined, memo: String(f.get("memo") || "") || undefined, applyTo: apply.length ? apply : undefined }, u);
+  } catch (err) {
+    return rejected(f, (err as Error).message);
+  }
   const over = await one<{ total: string }>("SELECT total FROM invoices WHERE source_receipt_id = $1", [receiptId]);
-  go(`/clients/${clientId}?tab=billing`, "msg", `Receipt of $${amount.toFixed(2)} posted to trust and applied${over ? `; $${(-Number(over.total)).toFixed(2)} over what was owed is now a credit on the account` : ""}`);
+  return go(`/clients/${clientId}?tab=billing`, "msg", `Receipt of $${amount.toFixed(2)} posted to trust and applied${over ? `; $${(-Number(over.total)).toFixed(2)} over what was owed is now a credit on the account` : ""}`);
 }
 
 export async function reverseReceiptAction(f: FormData) {
@@ -55,8 +62,10 @@ export async function recordCarrierReturnAction(f: FormData) {
 export async function payCarrierAction(f: FormData) {
   const u = await requirePerm("accounting");
   const ref = String(f.get("reference") ?? "").trim() || `ACH ${todayISO()}`;
-  await guard("/accounting/payables", () => payCarrierStatement(Number(f.get("carrier_id")), ref, u));
-  go("/accounting/payables", "msg", "Carrier statement paid from trust");
+  const stId = await guard("/accounting/payables", () => payCarrierStatement(Number(f.get("carrier_id")), ref, u));
+  // Name the payee, amount, reference and item count (UX-046).
+  const st = await one<{ carrier: string; total: string; items: number }>("SELECT ca.name AS carrier, cs.total::text, (SELECT count(*)::int FROM invoice_lines il WHERE il.carrier_statement_id = cs.id) AS items FROM carrier_statements cs JOIN carriers ca ON ca.id = cs.carrier_id WHERE cs.id = $1", [stId]);
+  go("/accounting/payables", "msg", st ? `Paid ${st.carrier} $${Number(st.total).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}, ref ${ref} (${st.items} ${st.items === 1 ? "item" : "items"}) from trust.` : "Carrier statement paid from trust");
 }
 
 export async function sweepAction(f: FormData) {
@@ -81,7 +90,7 @@ export async function newStatementAction(f: FormData) {
       if (!lines.length) go("/accounting/commissions", "error", "No lines found. The CSV needs columns for policy number, premium and commission.");
     } else {
       const r = await extractStatementAI(buf, file.type || "application/pdf");
-      if (!r) go("/accounting/commissions", "error", "Reading a PDF statement needs ANTHROPIC_API_KEY and the assist turned on in Admin > Settings. Upload the carrier's CSV instead, or enter lines manually.");
+      if (!r) go("/accounting/commissions", "error", "Reading PDF statements isn't set up yet: ask your administrator. Upload the carrier's CSV instead, or enter the lines by hand.");
       lines = r!.lines.map((l) => ({ ...l, insured_name: l.insured_name || null }));
       statementDate = r!.statement_date ?? statementDate;
       source = "ai";
@@ -99,7 +108,10 @@ export async function newStatementAction(f: FormData) {
     await audit({ actor: u.username, action: "commission_statement.created", entityType: "commission_statement", entityId: st!.id, summary: `${lines.length} line(s) via ${source}` }, c);
     return st!.id;
   });
-  go(`/accounting/commissions/${id}`, "msg", lines.length ? `${lines.length} lines loaded and matched to policies` : "Statement created — add lines below");
+  // Say how the matching went, so "matched" is never read as "all verified" (UX-052).
+  const got = await one<{ matched: number; variance: number; unmatched: number }>(`SELECT count(*) FILTER (WHERE match_status = 'matched')::int AS matched, count(*) FILTER (WHERE match_status = 'variance')::int AS variance,
+      count(*) FILTER (WHERE match_status = 'unmatched')::int AS unmatched FROM commission_lines WHERE statement_id = $1`, [id]);
+  go(`/accounting/commissions/${id}`, "msg", lines.length ? `${lines.length} ${lines.length === 1 ? "line" : "lines"}: ${got!.matched} matched, ${got!.variance} with a variance, ${got!.unmatched} unmatched.` : "Statement created. Add its lines below.");
 }
 
 /** Carrier CSV: finds the policy, insured, premium, rate and commission columns by header name. */
@@ -154,7 +166,11 @@ export async function lineAction(f: FormData) {
     if (op === "rematch") await matchCommissionLines(id, c);
     await audit({ actor: u.username, action: `commission_line.${op}`, entityType: "commission_statement", entityId: id, summary: `Line ${lineId}: ${op}` }, c);
   }));
-  go(`/accounting/commissions/${id}`, "msg", "Updated");
+  // Back to the next line that needs a decision, saying how many are left (UX-052).
+  const left = await q<{ id: number }>("SELECT id FROM commission_lines WHERE statement_id = $1 AND match_status IN ('unmatched','variance') ORDER BY CASE match_status WHEN 'unmatched' THEN 0 ELSE 1 END, id", [id]);
+  const did = op === "accept" ? "Line accepted." : op === "match" ? "Line matched." : op === "close" ? "Line closed." : "Matching run again.";
+  revalidatePath("/accounting", "layout");
+  redirect(`/accounting/commissions/${id}?msg=${encodeURIComponent(`${did} ${left.length ? `${left.length} left to resolve.` : "Every line is resolved."}`)}${left.length ? `#line-${left[0].id}` : ""}`);
 }
 
 export async function postStatementAction(f: FormData) {

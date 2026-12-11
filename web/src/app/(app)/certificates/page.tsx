@@ -3,7 +3,7 @@ import { NotInMvp } from "@/components/not-mvp";
 import { Pager } from "@/components/pager";
 import { Card, Empty, PageHeader, Pill, Stat, Status, Tabs, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
-import { whenShort } from "@/lib/format";
+import { usDate, whenShort } from "@/lib/format";
 import { paging } from "@/lib/paging";
 import { qs } from "@/lib/url";
 
@@ -40,7 +40,7 @@ export default async function Certs({ searchParams }: { searchParams: Promise<Re
               <td className={cls.td}><Link href={`/certificates/${r.id}`} className="font-mono text-xs text-indigo-700 hover:underline">{r.cert_number}</Link></td>
               <td className={cls.td}><Link href={`/clients/${r.client_id}`} className="hover:underline">{r.client_name}</Link></td><td className={cls.td}>{r.holder}</td>
               <td className={cls.td}><span className="flex flex-wrap gap-1">{r.ai && <Pill>Add&apos;l insured</Pill>}{r.wos && <Pill>Waiver</Pill>}{r.pnc && <Pill>Primary/NC</Pill>}</span></td>
-              <td className={`${cls.td} text-xs`}>{r.expiring ?? "—"}</td><td className={`${cls.td} text-xs`}>{r.issued_at ? whenShort(r.issued_at) : "—"}<div className="text-slate-400">{r.by}</div></td>
+              <td className={`${cls.td} text-xs`}>{usDate(r.expiring)}</td><td className={`${cls.td} text-xs`}>{r.issued_at ? whenShort(r.issued_at) : "—"}<div className="text-slate-500">{r.by}</div></td>
               <td className={cls.td}><Status s={r.status} /></td><td className={`${cls.td} text-right`}><a href={`/documents/render?kind=certificate&certificate=${r.id}`} className={cls.btnSm}>PDF</a></td>
             </tr>)}</tbody>
           </table></div>

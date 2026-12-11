@@ -24,7 +24,7 @@ export function OpportunityForm({ picked, ownerId, users, lobs }: { picked: { id
         <Field label="Source"><input name="source" defaultValue={text("source")} placeholder="Referral, website…" className={cls.input} /></Field>
         <Field label="Notes" className="sm:col-span-2"><textarea name="notes" rows={2} defaultValue={text("notes")} className={cls.input} /></Field>
       </Fragment>
-      <div><Submit className={cls.btnPrimary}>Create</Submit></div>
+      <div><Submit className={cls.btnPrimary}>Create opportunity</Submit></div>
     </form>
   );
 }

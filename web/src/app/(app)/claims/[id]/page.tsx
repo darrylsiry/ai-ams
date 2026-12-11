@@ -7,7 +7,7 @@ import { Submit } from "@/components/submit";
 import { TaskLine } from "@/components/tasks";
 import { Card, Empty, Field, Flash, KV, PageHeader, Status, cls } from "@/components/ui";
 import { one, q } from "@/lib/db";
-import { daysBetween, todayISO, when, whenShort } from "@/lib/format";
+import { daysBetween, todayISO, usDate, when, whenShort } from "@/lib/format";
 import { lobLabel } from "@/lib/ref";
 import { listTasks } from "@/lib/work";
 
@@ -27,7 +27,7 @@ export default async function Claim({ params, searchParams }: { params: Promise<
     <div>
       <Flash msg={sp.msg} error={sp.error} />
       <PageHeader crumbs={[{ href: "/claims", label: "Claims" }, { href: `/clients/${cl.client_id}`, label: cl.client_name }]} title={<span className="flex items-center gap-3"><span className="font-mono">{cl.claim_number}</span><Status s={cl.status} /></span>}
-        subtitle={`${cl.kind} · loss ${cl.loss_date} · reported ${cl.reported_date} (${daysBetween(cl.reported_date, todayISO())} days ago)`}
+        subtitle={`${cl.kind} · loss ${usDate(cl.loss_date)} · reported ${usDate(cl.reported_date)} (${daysBetween(cl.reported_date, todayISO())} days ago)`}
         actions={<NotInMvp id="CLM-06" />} />
       {!cl.submitted_to_carrier_at && cl.status === "open" && <div className="mb-4 flex flex-wrap items-center gap-3 rounded-md bg-rose-50 px-3 py-2 text-sm text-rose-900 ring-1 ring-rose-200"><span className="flex-1">Not reported to the carrier yet. Report within 24 hours and record the carrier&apos;s claim number below.</span><form action={markClaimReportedAction}><input type="hidden" name="id" value={cl.id} /><Submit className={cls.btnSm}>Mark reported</Submit></form></div>}
       <div className="grid gap-5 lg:grid-cols-3">
@@ -38,7 +38,7 @@ export default async function Claim({ params, searchParams }: { params: Promise<
             {tasks.length === 0 ? <Empty>No follow-ups.</Empty> : <ul className="divide-y divide-slate-100">{tasks.map((t) => <TaskLine key={t.id} t={t} showOwner showReasons={false} actions={t.status === "open"} />)}</ul>}
           </Card>
           <Card title={`Photos and documents · ${docs.length}`}>
-            <ul className="divide-y divide-slate-100">{docs.map((d) => <li key={d.id} className="px-4 py-2 text-sm"><a href={`/documents/${d.id}`} className={cls.link}>{d.title}</a> <span className="text-xs text-slate-400">{whenShort(d.created_at)}</span></li>)}</ul>
+            <ul className="divide-y divide-slate-100">{docs.map((d) => <li key={d.id} className="px-4 py-2 text-sm"><a href={`/documents/${d.id}`} className={cls.link}>{d.title}</a> <span className="text-xs text-slate-500">{whenShort(d.created_at)}</span></li>)}</ul>
             <form action={uploadDocumentAction} className="flex items-center gap-2 border-t border-slate-100 px-4 py-3"><input type="hidden" name="client_id" value={cl.client_id} /><input type="hidden" name="claim_id" value={cl.id} /><input type="hidden" name="policy_id" value={cl.policy_id ?? ""} /><input type="hidden" name="folder" value="Claims" /><input type="hidden" name="back" value={`/claims/${cl.id}`} />
               <input type="file" name="file" required className="text-sm" /><Submit className={cls.btnSm}>Upload</Submit></form>
           </Card>

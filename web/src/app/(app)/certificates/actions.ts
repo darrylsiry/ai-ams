@@ -42,7 +42,7 @@ export async function issueAction(_: FormState, f: FormData): Promise<FormState>
   let savedHolder: string | undefined;
   if (!holderId && newName) {
     holderId = (await one<{ id: number }>("INSERT INTO other_interests (name, kind, attention, address1, city, state, zip, email) VALUES ($1,'certificate_holder',$2,$3,$4,$5,$6,$7) RETURNING id",
-      [newName, String(f.get("holder_attention") || "") || null, String(f.get("holder_address") || "") || null, String(f.get("holder_city") || "") || null, String(f.get("holder_state") || "") || null, String(f.get("holder_zip") || "") || null, String(f.get("holder_email") || "") || null]))!.id;
+      [newName, String(f.get("holder_attention") || "") || null, String(f.get("holder_address") || "") || null, String(f.get("holder_city") || "") || null, String(f.get("holder_state") || "") || null, String(f.get("holder_zip") || "") || null, String(f.get("holder_email") || f.get("delivered_to") || "").trim() || null]))!.id;
     savedHolder = newName;
     revalidatePath("/certificates/new");
   }
@@ -96,7 +96,7 @@ export async function redeliverAction(f: FormData) {
     go(`/certificates/${id}`, "error", `The email to ${to} was not sent. Try again, or send it from your own mailbox.`);
   }
   await markCertificateSent(id, to, u);
-  go(`/certificates/${id}`, "msg", `Delivery to ${to} logged as sent by you (email sending needs SMTP_URL)`);
+  go(`/certificates/${id}`, "msg", `Delivery to ${to} recorded as sent by you. Outbound email isn't connected, so the app didn't send it`);
 }
 
 export async function renewAllAction(f: FormData) {

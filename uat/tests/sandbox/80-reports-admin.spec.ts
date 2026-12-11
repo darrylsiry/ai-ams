@@ -303,8 +303,9 @@ test.describe("administration", () => {
     await page.goto("/admin/roadmap");
     await expect(page.getByRole("heading", { name: /Roadmap/ })).toBeVisible();
     for (const id of ["SAL-19", "PRT-01", "GL-12", "CSH-09", "WRK-25O"]) await expect(page.getByRole("cell", { name: id, exact: true })).toBeVisible();
-    await expect(page.getByText("Pending dependency").first()).toBeVisible();
-    await expect(page.getByText("Not in MVP", { exact: true }).first()).toBeVisible();
+    // UX-062: the roadmap uses the same two words as the tags around the app.
+    await expect(page.getByText("Needs setup", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("Coming later", { exact: true }).first()).toBeVisible();
     await page.goto("/admin/system");
     await expect(page.getByRole("heading", { name: "System status" })).toBeVisible();
     await expect(page.getByText(/on — \d+ logins/)).toBeVisible();
