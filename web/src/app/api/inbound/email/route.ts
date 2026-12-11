@@ -88,6 +88,8 @@ export async function POST(req: Request) {
       activity_code: r.classification.activity_code, routed_to: r.routedTo, client_id: r.match.clientId });
   } catch (err) {
     console.error("inbound email failed", err);
+    // Bad data (SQLSTATE class 22) fails the same way every time, so say so and stop the retries (CR-061).
+    if (/^22/.test(String((err as { code?: string }).code ?? ""))) return NextResponse.json({ error: "the email has data that can't be stored" }, { status: 422 });
     // 5xx so the provider retries; Message-ID makes the retry idempotent.
     return NextResponse.json({ error: "processing failed" }, { status: 500 });
   }

@@ -72,7 +72,10 @@ test("stage changes move the renewal along; remarketing raises a task", async ({
   await expect(page.locator("ol li.font-semibold")).toHaveText("Remarketing");
   await expect(page.getByText("Note: Rate increase over 15%")).toBeVisible();
   await page.goto(`/policies/${id}?tab=activity`);
-  await expect(page.getByRole("link", { name: /^Remarket / })).toBeVisible();
+  // The seed may already hold a remarketing task on this policy, so look for the one this stage change raised.
+  const remarket = val(`SELECT max(id) FROM activities WHERE policy_id = ${id} AND code = 'REN-REMKT' AND created_at::date = current_date`);
+  expect(remarket, "moving to remarketing raised a task").not.toBe("");
+  await expect(page.locator(`a[href="/tasks/${remarket}"]`).first()).toBeVisible();
 
   await page.goto(`/policies/${id}?tab=renewal`);
   await field(page, "stage").selectOption("quoted");

@@ -103,9 +103,11 @@ export async function flagCertificates(policyId: number, why: string, actor: str
   const certs = await one<{ n: number }>(
     "SELECT count(DISTINCT cp.certificate_id)::int AS n FROM certificate_policies cp JOIN certificates ce ON ce.id = cp.certificate_id WHERE cp.policy_id = $1 AND ce.status = 'issued'", [policyId], on);
   if (!certs!.n) return;
-  const p = await one<{ policy_number: string; client_id: number; account_manager_id: number | null }>("SELECT policy_number, client_id, account_manager_id FROM policies WHERE id = $1", [policyId], on);
+  const p = await one<{ policy_number: string; client_id: number; account_manager_id: number | null; ended: string }>(
+    "SELECT policy_number, client_id, account_manager_id, coalesce(cancel_date, expiration_date)::text AS ended FROM policies WHERE id = $1", [policyId], on);
+  // Keyed on the date it ended, so cancel, reinstate, cancel again flags the holders again (CR-059).
   await createActivity({ code: "COI-RENEW", priority: "high", subject: `Notify certificate holders: ${p!.policy_number} ${why}, ${certs!.n} certificate(s) still show it`, ownerId: p!.account_manager_id, clientId: p!.client_id, policyId,
-    source: "system", autoKey: `coi-notinforce:${policyId}:${why}`, actor }, on);
+    source: "system", autoKey: `coi-notinforce:${policyId}:${why}:${p!.ended}`, actor }, on);
 }
 
 /** deliveredTo is the address on record. delivered_at stays empty until a mail server accepts it or someone marks it sent (UX-002). */

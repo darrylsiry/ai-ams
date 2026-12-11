@@ -27,7 +27,9 @@ export function pastDueInvoices(today: string, days: number, on: Queryable = db)
 export async function pendingCancellationTasks(today: string, days: number, actor: string, on: Queryable = db): Promise<number> {
   const pend = await q<{ id: number; client_id: number; policy_number: string; owner: number | null; client: string; cancel_date: string }>(
     `SELECT p.id, p.client_id, p.policy_number, p.account_manager_id AS owner, c.name AS client, p.cancel_date
-       FROM policies p JOIN clients c ON c.id = p.client_id WHERE p.status = 'pending_cancel' AND p.cancel_date BETWEEN $1::date AND $1::date + $2::int`, [today, days], on);
+       FROM policies p JOIN clients c ON c.id = p.client_id WHERE p.status = 'pending_cancel' AND p.cancel_date BETWEEN $1::date AND $1::date + $2::int
+          -- Only a non-pay notice can be stopped by payment; an insured's future-dated request isn't chased (CR-058).
+          AND coalesce(p.cancel_reason, 'Non-payment') ILIKE 'non%pay%'`, [today, days], on);
   let made = 0;
   for (const p of pend) {
     if (await remindOpenNonpay(p.id, p.cancel_date, today, actor, on)) continue;
@@ -80,17 +82,39 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
       ownerId: b.owner, clientId: b.client_id, policyId: b.id, dueDate: b.binder_expires < today ? today : b.binder_expires, source: "automation", autoKey: `binder:${b.id}:${b.binder_expires}`, actor }));
   }
 
+  // 3b. A bound term whose whole term has passed without the carrier's policy: not in force, and someone should know (CR-057).
+  const boundPast = await q<{ id: number; client_id: number; policy_number: string; owner: number | null; client: string; expiration_date: string }>(
+    `SELECT p.id, p.client_id, p.policy_number, p.account_manager_id AS owner, c.name AS client, p.expiration_date
+       FROM policies p JOIN clients c ON c.id = p.client_id WHERE p.status = 'bound' AND p.expiration_date < $1::date`, [today]);
+  for (const b of boundPast) {
+    add("Bound terms past expiration", await createActivity({ code: "BINDER-EXP", priority: "high", subject: `Bound term ended without a policy: ${b.client} ${b.policy_number} (expired ${usDate(b.expiration_date)})`,
+      ownerId: b.owner, clientId: b.client_id, policyId: b.id, dueDate: today, source: "automation", autoKey: `bound-stale:${b.id}`, actor }));
+  }
+
   // 4. Pending cancellations coming up.
   const pending = await pendingCancellationTasks(today, windows.pending_cancel_days, actor);
   if (pending) created["Pending cancellations"] = pending;
 
   // 5. Terms past expiration: renewed ones expire; pending cancellations past their date cancel.
-  const exp = await db.query<{ id: number; renewal_policy_id: number | null }>(
-    `UPDATE policies SET status = CASE WHEN renewal_policy_id IS NOT NULL THEN 'expired'
-                                       WHEN renewal_stage = 'lost' THEN 'lost'
-                                       WHEN renewal_stage = 'non_renewed' THEN 'non_renewed' ELSE 'expired' END, updated_at = now()
-      WHERE status = 'active' AND expiration_date < $1::date RETURNING id, renewal_policy_id`, [today]);
-  for (const p of exp.rows) if (!p.renewal_policy_id) await flagCertificates(p.id, "expired", actor, db);
+  // Each term expires and flags its certificates in one transaction, so a failure leaves that term active to retry
+  // tomorrow and doesn't strand the rest (CR-069).
+  const ended = await q<{ id: number }>("SELECT id FROM policies WHERE status = 'active' AND expiration_date < $1::date", [today]);
+  const exp: { rows: { id: number }[] } = { rows: [] };
+  for (const { id } of ended) {
+    try {
+      await tx(async (c) => {
+        const p = await one<{ renewal_policy_id: number | null }>(
+          `UPDATE policies SET status = CASE WHEN renewal_policy_id IS NOT NULL THEN 'expired'
+                                             WHEN renewal_stage = 'lost' THEN 'lost'
+                                             WHEN renewal_stage = 'non_renewed' THEN 'non_renewed' ELSE 'expired' END, updated_at = now()
+            WHERE id = $1 AND status = 'active' AND expiration_date < $2::date RETURNING renewal_policy_id`, [id, today], c);
+        if (p && !p.renewal_policy_id) await flagCertificates(id, "expired", actor, c);
+        if (p) exp.rows.push({ id });
+      });
+    } catch (err) {
+      console.error(`[automation] expiring policy ${id} failed:`, (err as Error).message);
+    }
+  }
   // Each notice past its date becomes a real cancellation: transaction, return premium, finance company, audit (CR-004). One failure doesn't stop the rest.
   const lapsed = await q<{ id: number }>("SELECT id FROM policies WHERE status = 'pending_cancel' AND cancel_date < $1::date", [today]);
   let cancelled = 0;
@@ -141,7 +165,7 @@ export async function runDailyAutomation(today = todayISO()): Promise<Automation
   // 10. Requests for a login past their retention period.
   await purgeOldAccessRequests();
 
-  const result: AutomationResult = { ranOn: today, created, expired: exp.rowCount ?? 0, cancelled };
+  const result: AutomationResult = { ranOn: today, created, expired: exp.rows.length, cancelled };
   await db.query(`INSERT INTO settings (key, value) VALUES ('automation_last_run', $1), ('automation_last_result', $2)
                   ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(today), JSON.stringify(result)]);
   const total = Object.values(created).reduce((s, n) => s + n, 0);

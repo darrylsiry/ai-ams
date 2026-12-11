@@ -6,9 +6,9 @@ import { checkPolicyAI } from "@/lib/ai";
 import { audit } from "@/lib/audit";
 import { NEXT_TASK } from "@/components/ui";
 import { db, one, q } from "@/lib/db";
-import { addDays, todayISO, whenDate } from "@/lib/format";
+import { addDays, todayISO, usDate, whenDate } from "@/lib/format";
 import { rejected, type FormState } from "@/lib/form-state";
-import { setPolicyNumber, cancelPolicy, confirmNonpayCancellation, createPolicy, defaultCommissionPct, endorsementMarker, endorsePolicy, issueTransaction, markIssued, recordPolicyCheck, reinstatePolicy, renewPolicy, setRenewalStage, taskWaitingOnTransaction, type CoverageInput } from "@/lib/policies";
+import { setPolicyNumber, cancelPolicy, confirmNonpayCancellation, createPolicy, defaultCommissionPct, endorsementMarker, endorsePolicy, issueTransaction, markIssued, policyCheckOutcome, recordPolicyCheck, reinstatePolicy, renewPolicy, setRenewalStage, taskWaitingOnTransaction, type CoverageInput } from "@/lib/policies";
 import { lobLabel } from "@/lib/ref";
 import { requirePerm, type User, mayActOn } from "@/lib/user";
 import { completeLinkedTask, completeTask, resumeTask, setWaiting } from "@/lib/work";
@@ -135,13 +135,17 @@ export async function cancelAction(_: FormState, f: FormData): Promise<FormState
   const u = await requirePerm("write");
   const id = Number(f.get("id"));
   const pending = f.get("pending") === "on";
+  const date = String(f.get("cancel_date"));
+  let result: "pending" | "cancelled";
   try {
-    await cancelPolicy(id, { date: String(f.get("cancel_date")), reason: String(f.get("reason")), method: String(f.get("method") || "Pro rata"), returnPremium: n(f, "return_premium"), pending }, u);
+    result = await cancelPolicy(id, { date, reason: String(f.get("reason")), method: String(f.get("method") || "Pro rata"), returnPremium: n(f, "return_premium"), pending }, u);
   } catch (err) {
     return rejected(f, (err as Error).message);
   }
-  const closed = await closeTask(f, pending ? "Non-pay notice recorded" : `Cancelled: ${String(f.get("reason"))}`);
-  return go(`/policies/${id}`, "msg", finished(pending ? "Pending cancellation recorded — reminders will follow" : "Policy cancelled", closed));
+  const closed = await closeTask(f, pending ? "Non-pay notice recorded" : `Cancellation recorded: ${String(f.get("reason"))}`);
+  // A future-dated cancellation leaves the policy in force until its date; the daily job finalizes it then (CR-058).
+  const said = pending ? "Pending cancellation recorded — reminders will follow" : result === "pending" ? `Cancellation recorded. The policy stays in force until ${usDate(date)}, then cancels` : "Policy cancelled";
+  return go(`/policies/${id}`, "msg", finished(said, closed));
 }
 
 export async function confirmNonpayAction(f: FormData) {
@@ -216,6 +220,7 @@ export async function policyCheckAction(f: FormData) {
   const file = f.get("file");
   const manual = String(f.get("result") ?? "").trim();
   let summary = manual;
+  let unread = false;
   if (file && typeof file !== "string" && file.size > 0) {
     if (file.type !== "application/pdf") go(`/policies/${id}?tab=check`, "error", "Upload the carrier's policy as a PDF.");
     const p = await one<{ policy_number: string; client: string; carrier: string; effective_date: string; expiration_date: string; premium: string; address: string }>(
@@ -229,7 +234,9 @@ export async function policyCheckAction(f: FormData) {
       "Additional interests:", ...ints.map((i) => `- ${i.role}: ${i.name}`)].join("\n");
     const r = await checkPolicyAI(Buffer.from(await file.arrayBuffer()), record);
     if (!r) go(`/policies/${id}?tab=check`, "error", "The automatic policy check isn't available right now (not set up, or the request failed). Record the check by hand below.");
-    summary = r!.overall === "matches" ? `Claude: policy matches the agency record. ${r!.summary}` : `Claude found ${r!.discrepancies.length} discrepanc${r!.discrepancies.length === 1 ? "y" : "ies"}: ${r!.discrepancies.map((d) => `${d.field} (${d.severity}): record "${d.ams_value}" vs policy "${d.document_value}". ${d.note}`).join(" | ")}`;
+    const outcome = policyCheckOutcome(r!);
+    summary = outcome.summary;
+    unread = !outcome.checked;
     const { createHash } = await import("node:crypto");
     const data = Buffer.from(await file.arrayBuffer());
     const fr = await one<{ id: number }>("INSERT INTO files (sha256, mime, size, data) VALUES ($1,$2,$3,$4) RETURNING id", [createHash("sha256").update(data).digest("hex"), file.type, data.length, data]);
@@ -237,10 +244,12 @@ export async function policyCheckAction(f: FormData) {
     await db.query("INSERT INTO documents (client_id, policy_id, folder, title, filename, mime, size, file_id, uploaded_by_id) VALUES ($1,$2,'Policy',$3,$4,$5,$6,$7,$8)", [pc!.client_id, id, `Carrier policy — ${file.name}`, file.name, file.type, data.length, fr!.id, u.id]);
   }
   if (!summary) go(`/policies/${id}?tab=check`, "error", "Upload the policy PDF or write what you checked.");
-  await recordPolicyCheck(id, u, summary);
   const t = await one<{ id: number; client_id: number | null }>("SELECT id, client_id FROM activities WHERE policy_id = $1 AND code = 'POL-CHECK' AND status IN ('open','waiting') ORDER BY id LIMIT 1", [id]);
   if (t) await db.query("INSERT INTO activity_notes (activity_id, client_id, author_id, kind, body) VALUES ($1,$2,$3,'note',$4)", [t.id, t.client_id, u.id, summary]);
-  await audit({ actor: u.username, action: "policy.check_recorded", entityType: "policy", entityId: id, summary: summary.slice(0, 200) });
+  // An unreadable PDF is filed, but the policy isn't checked (CR-055).
+  if (unread) go(`/policies/${id}?tab=check`, "error", "Claude couldn't read that PDF, so the policy isn't marked checked. The file is saved under Documents. Check it by hand and record what you found below.");
+  // recordPolicyCheck writes the one audit row for the check (CR-066).
+  await recordPolicyCheck(id, u, summary);
   go(`/policies/${id}?tab=check`, "msg", "Policy check recorded");
 }
 

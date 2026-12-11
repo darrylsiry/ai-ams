@@ -17,7 +17,7 @@ import { aiEnabled } from "@/lib/ai";
 import { one, q } from "@/lib/db";
 import { daysBetween, money, refundConfirm, todayISO, usDate, whenDate, whenShort } from "@/lib/format";
 import { HIDDEN, itemDetails } from "@/lib/redact";
-import { DOC_FOLDERS, lobLabel, POLICY_STATUS_LABEL } from "@/lib/ref";
+import { DOC_FOLDERS, inForceNow, lobLabel, POLICY_STATUS_LABEL } from "@/lib/ref";
 import { can, currentUser } from "@/lib/user";
 import { hideConfidential, listTasks, type NoteViewer } from "@/lib/work";
 
@@ -55,13 +55,14 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
               (SELECT count(*)::int FROM emails WHERE client_id = $1) AS emails,
               (SELECT count(*)::int FROM insured_items WHERE client_id = $1 AND active) AS items,
               (SELECT count(*)::int FROM invoices WHERE client_id = $1) AS invoices,
-              (SELECT coalesce(sum(i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)),0)::text
+              (SELECT coalesce(sum((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id)),0)::text
                  FROM invoices i WHERE i.client_id = $1 AND i.status IN ('open','partial')) AS ar`, [id]),
     q<{ id: number; policy_number: string; lob: string; carrier: string; status: string; effective_date: string; expiration_date: string; premium: string; bill_mode: string; renewal_stage: string; new_renewal: string }>(
       `SELECT p.id, p.policy_number, p.lob, ca.name AS carrier, p.status, p.effective_date, p.expiration_date, p.premium, p.bill_mode, p.renewal_stage, p.new_renewal
          FROM policies p JOIN carriers ca ON ca.id = p.carrier_id WHERE p.client_id = $1 ORDER BY (p.status IN ('active','bound','pending_cancel')) DESC, p.expiration_date DESC`, [id]),
   ]);
-  const inForce = policies.filter((p) => ["active", "bound", "pending_cancel"].includes(p.status));
+  // A renewal entered early isn't in force yet, so the term it replaces isn't counted twice (CR-057).
+  const inForce = policies.filter((p) => inForceNow(p, today));
   const premium = inForce.reduce((s, p) => s + Number(p.premium), 0);
   const tabs = [
     { key: "overview", label: "Overview" }, { key: "policies", label: "Policies", count: policies.length }, ...(counts!.opps ? [{ key: "opportunities", label: "Opportunities", count: counts!.opps }] : []), { key: "activity", label: "Activity", count: counts!.tasks },
@@ -370,7 +371,7 @@ async function BillingTab({ clientId, clientName, canPost }: { clientId: number;
   const [invoices, receipts, applied] = await Promise.all([
     q<{ id: number; invoice_number: string; issue_date: string; due_date: string; total: string; status: string; memo: string | null; paid: string; policy_number: string | null }>(
       `SELECT i.id, i.invoice_number, i.issue_date, i.due_date, i.total, i.status, i.memo, p.policy_number,
-              coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)::text AS paid
+              (SELECT ib.paid FROM invoice_balances ib WHERE ib.invoice_id = i.id)::text AS paid
          FROM invoices i LEFT JOIN policies p ON p.id = i.policy_id WHERE i.client_id = $1 ORDER BY i.issue_date DESC`, [clientId]),
     q<{ id: number; receipt_number: string; received_date: string; amount: string; method: string; reference: string | null; status: string }>(
       "SELECT id, receipt_number, received_date, amount, method, reference, status FROM receipts WHERE client_id = $1 ORDER BY received_date DESC", [clientId]),

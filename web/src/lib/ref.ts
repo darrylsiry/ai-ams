@@ -16,6 +16,15 @@ export const LOBS: Record<string, { label: string; type: "personal" | "commercia
   CYB: { label: "Cyber Liability", type: "commercial" },
   PL: { label: "Professional Liability", type: "commercial" },
 };
+/**
+ * "In force" in SQL (CR-057): an in-force status and a term that covers today. A renewal entered early is
+ * active but hasn't started, and the term it replaces is still running, so status alone counts both.
+ */
+export const IN_FORCE = (a = "p") => `(${a}.status IN ('active','bound','pending_cancel') AND ${a}.effective_date <= current_date AND ${a}.expiration_date >= current_date)`;
+/** The same test on a loaded row, with today as YYYY-MM-DD. */
+export const inForceNow = (p: { status: string; effective_date: string; expiration_date: string }, today: string) =>
+  ["active", "bound", "pending_cancel"].includes(p.status) && p.effective_date <= today && p.expiration_date >= today;
+
 export const lobLabel = (c: string) => LOBS[c]?.label ?? c;
 
 export const POLICY_STATUS_LABEL: Record<string, string> = {

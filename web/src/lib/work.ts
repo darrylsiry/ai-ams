@@ -4,6 +4,7 @@ import { addDays, todayISO, whenDate } from "./format";
 import { mayActOn } from "./permissions";
 import { rank, RISK, type QueueTask, type Scored } from "./priority";
 import type { User } from "./user";
+import { IN_FORCE } from "./ref";
 
 // Activities: the universal work item (WRK-01..14). Every task screen, the email pipeline and the
 // daily automation create and move work through these functions, so defaults, audit rows and
@@ -65,7 +66,7 @@ export type TaskRow = QueueTask & {
 };
 
 const PER_ROW_PREMIUM = `(SELECT coalesce(sum(p2.premium),0)::float FROM policies p2
-            WHERE p2.client_id = a.client_id AND p2.status IN ('active','pending_cancel','bound')) AS client_premium`;
+            WHERE p2.client_id = a.client_id AND ${IN_FORCE("p2")}) AS client_premium`;
 
 const TASK_SELECT = `
   SELECT a.id, a.code, ac.label AS code_label, ac.category, ac.sla_hours, a.subject, a.description, a.status, a.priority,
@@ -82,7 +83,7 @@ const TASK_SELECT = `
 
 /** Client premium worked out once, for lists of many tasks (CR-035, CR-043). */
 const QUEUE_SELECT = TASK_SELECT.replace(PER_ROW_PREMIUM, "coalesce(cp.premium, 0)::float AS client_premium").replace("FROM activities a", `FROM activities a
-      LEFT JOIN (SELECT client_id, sum(premium) AS premium FROM policies WHERE status IN ('active','pending_cancel','bound') GROUP BY client_id) cp ON cp.client_id = a.client_id`);
+      LEFT JOIN (SELECT client_id, sum(premium) AS premium FROM policies p WHERE ${IN_FORCE()} GROUP BY client_id) cp ON cp.client_id = a.client_id`);
 
 /** One user's ranked queue for today (open tasks, plus waiting tasks whose follow-up date has come). */
 export async function queueFor(userId: number, today = todayISO()): Promise<Scored<TaskRow>[]> {
@@ -148,10 +149,19 @@ async function load(id: number, on: Queryable) {
   return t;
 }
 
+export const TASK_CLOSED = "This task is already closed. Reopen it first if there's more to do.";
+
+/** For transitions that only make sense on live work: a stale form can't finish, snooze or park a closed task (CR-064). */
+async function loadOpen(id: number, on: Queryable) {
+  const t = await load(id, on);
+  if (t.status === "done" || t.status === "cancelled") throw new Error(TASK_CLOSED);
+  return t;
+}
+
 /** Complete a task with an outcome; optionally create a follow-up task due in `followUpDays`. Returns the follow-up's id. */
 export async function completeTask(id: number, user: User, outcome: string, followUpDays?: number | null): Promise<number | null> {
   return tx(async (c) => {
-    const t = await load(id, c);
+    const t = await loadOpen(id, c);
     await c.query("UPDATE activities SET status = 'done', outcome = $2, completed_at = now(), completed_by_id = $3, updated_at = now() WHERE id = $1",
       [id, outcome || null, user.id]);
     if (outcome) await note(id, t.client_id, user.id, `Completed: ${outcome}`, "note", c);
@@ -166,7 +176,7 @@ export async function completeTask(id: number, user: User, outcome: string, foll
 
 export async function snoozeTask(id: number, user: User, until: string) {
   await tx(async (c) => {
-    const t = await load(id, c);
+    const t = await loadOpen(id, c);
     await c.query("UPDATE activities SET snoozed_until = $2, status = 'open', updated_at = now() WHERE id = $1", [id, until]);
     await note(id, t.client_id, user.id, `Snoozed until ${whenDate(until)}`, "system", c);
     await audit({ actor: user.username, action: "activity.snoozed", entityType: "activity", entityId: id, summary: `Snoozed "${t.subject}" to ${until}` }, c);
@@ -175,7 +185,7 @@ export async function snoozeTask(id: number, user: User, until: string) {
 
 export async function setWaiting(id: number, user: User, waitingOn: string, followUp: string, comment?: string) {
   await tx(async (c) => {
-    const t = await load(id, c);
+    const t = await loadOpen(id, c);
     await c.query("UPDATE activities SET status = 'waiting', waiting_on = $2, follow_up_date = $3, snoozed_until = NULL, updated_at = now() WHERE id = $1",
       [id, waitingOn, followUp]);
     await note(id, t.client_id, user.id, `Waiting on ${waitingOn} — follow up ${whenDate(followUp)}${comment ? `. ${comment}` : ""}`, "system", c);
@@ -211,7 +221,8 @@ export async function resumeTask(id: number, user: User): Promise<boolean> {
 export async function completeLinkedTask(taskId: number, user: User, outcome: string): Promise<boolean> {
   const t = await one<{ status: string; owner_id: number | null }>("SELECT status, owner_id FROM activities WHERE id = $1", [taskId]);
   if (!t || (t.status !== "open" && t.status !== "waiting") || !mayActOn(user, t.owner_id)) return false;
-  await completeTask(taskId, user, outcome);
+  // Closed by someone else since the check above: nothing to do (CR-064).
+  try { await completeTask(taskId, user, outcome); } catch (err) { if ((err as Error).message === TASK_CLOSED) return false; throw err; }
   return true;
 }
 

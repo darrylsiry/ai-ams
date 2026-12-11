@@ -14,7 +14,7 @@ import { addDays, likeEscape } from "./format";
 import { can, type Permission } from "./permissions";
 import { scoreTask } from "./priority";
 import { myProductionBy, myProductionMonthly, myStatementLines, myStatements } from "./producer-reports";
-import { lobLabel } from "./ref";
+import { IN_FORCE, lobLabel } from "./ref";
 import { itemDetails } from "./redact";
 import { activityByUser, bookBy, claimsBy, commissionByCarrier, commissionMonthly, emailStats, lostBusiness, productionBy, productionMonthly, retentionMonthly, type Range } from "./reports";
 import type { User } from "./user";
@@ -147,10 +147,10 @@ export const APP_TOOLS: AppTool[] = [
       if (str(a.account_manager) && !am) return { error: `No one called ${str(a.account_manager)}.` };
       const rows = await q<{ total: number; id: number; name: string; code: string; status: string; kind: string; city: string | null; state: string | null; am: string | null; premium: string; policies: number }>(
         `SELECT count(*) OVER ()::int AS total, c.id, c.name, c.code, c.status, c.kind, c.city, c.state, u.full_name AS am,
-                coalesce(sum(p.premium) FILTER (WHERE p.status IN ('active','bound','pending_cancel')), 0)::text AS premium, count(p.id) FILTER (WHERE p.status IN ('active','bound','pending_cancel'))::int AS policies
+                coalesce(sum(p.premium) FILTER (WHERE ${IN_FORCE()}), 0)::text AS premium, count(p.id) FILTER (WHERE ${IN_FORCE()})::int AS policies
            FROM clients c LEFT JOIN users u ON u.id = c.account_manager_id LEFT JOIN policies p ON p.client_id = c.id
           WHERE ($1::text IS NULL OR c.status = $1) AND ($2::text IS NULL OR c.kind = $2) AND ($3::int IS NULL OR c.account_manager_id = $3)
-          GROUP BY c.id, u.full_name ORDER BY coalesce(sum(p.premium) FILTER (WHERE p.status IN ('active','bound','pending_cancel')), 0) DESC, c.name LIMIT $4`,
+          GROUP BY c.id, u.full_name ORDER BY coalesce(sum(p.premium) FILTER (WHERE ${IN_FORCE()}), 0) DESC, c.name LIMIT $4`,
         [str(a.status) || null, str(a.kind) || null, am?.id ?? null, int(a.limit, 25)], ctx.on);
       return { ...listMeta(rows.length, rows[0]?.total ?? 0, "clients"), clients: rows.map((c) => ({ name: c.name, code: c.code, status: c.status, kind: c.kind, city: c.city, state: c.state, account_manager: c.am, in_force_premium: money(c.premium), in_force_policies: c.policies, url: `/clients/${c.id}` })) };
     },
@@ -176,7 +176,7 @@ export const APP_TOOLS: AppTool[] = [
         q<{ id: number; claim_number: string; status: string; loss_date: string; kind: string }>("SELECT id, claim_number, status, loss_date, kind FROM claims WHERE client_id = $1 ORDER BY loss_date DESC LIMIT 15", [id], ctx.on),
         q<{ id: number; cert_number: string; status: string; holder: string | null; issued_at: Date | null }>("SELECT ce.id, ce.cert_number, ce.status, oi.name AS holder, ce.issued_at FROM certificates ce LEFT JOIN other_interests oi ON oi.id = ce.holder_id WHERE ce.client_id = $1 AND ce.status = 'issued' ORDER BY ce.issued_at DESC LIMIT 15", [id], ctx.on),
         q<{ id: number; name: string; stage: string; est_premium: string | null }>("SELECT id, name, stage, est_premium FROM opportunities WHERE client_id = $1 ORDER BY id DESC LIMIT 10", [id], ctx.on),
-        q<{ id: number; invoice_number: string; status: string; total: string; due_date: string; balance: string }>(`SELECT i.id, i.invoice_number, i.status, i.total, i.due_date, (i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'), 0))::text AS balance FROM invoices i WHERE i.client_id = $1 AND i.status IN ('open','partial') ORDER BY i.due_date LIMIT 25`, [id], ctx.on),
+        q<{ id: number; invoice_number: string; status: string; total: string; due_date: string; balance: string }>(`SELECT i.id, i.invoice_number, i.status, i.total, i.due_date, ((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id))::text AS balance FROM invoices i WHERE i.client_id = $1 AND i.status IN ('open','partial') ORDER BY i.due_date LIMIT 25`, [id], ctx.on),
         q<{ id: number; title: string; folder: string; created_at: Date }>("SELECT id, title, folder, created_at FROM documents WHERE client_id = $1 AND active AND NOT restricted ORDER BY id DESC LIMIT 20", [id], ctx.on),
         one<{ n: number }>("SELECT count(*)::int AS n FROM documents WHERE client_id = $1 AND active AND restricted", [id], ctx.on),
       ]);
@@ -207,7 +207,7 @@ export const APP_TOOLS: AppTool[] = [
       const rows = await q<{ total: number; sum: string; id: number; policy_number: string; lob: string; status: string; client: string; client_id: number; carrier: string; premium: string; effective_date: string; expiration_date: string; am: string | null; renewal_stage: string }>(
         `SELECT count(*) OVER ()::int AS total, sum(p.premium) OVER ()::text AS sum, p.id, p.policy_number, p.lob, p.status, c.name AS client, c.id AS client_id, ca.name AS carrier, p.premium, p.effective_date, p.expiration_date, u.full_name AS am, p.renewal_stage
            FROM policies p JOIN clients c ON c.id = p.client_id JOIN carriers ca ON ca.id = p.carrier_id LEFT JOIN users u ON u.id = p.account_manager_id
-          WHERE ($1::text IS NULL OR ($1 = 'in_force' AND p.status IN ('active','bound','pending_cancel')) OR p.status = $1) AND ($2::text IS NULL OR upper(p.lob) = upper($2) OR EXISTS (SELECT 1 FROM policy_lines pl WHERE pl.policy_id = p.id AND upper(pl.lob) = upper($2))) AND ($3::text IS NULL OR ca.name ILIKE '%' || $3 || '%')
+          WHERE ($1::text IS NULL OR ($1 = 'in_force' AND ${IN_FORCE()}) OR p.status = $1) AND ($2::text IS NULL OR upper(p.lob) = upper($2) OR EXISTS (SELECT 1 FROM policy_lines pl WHERE pl.policy_id = p.id AND upper(pl.lob) = upper($2))) AND ($3::text IS NULL OR ca.name ILIKE '%' || $3 || '%')
             AND ($4::int IS NULL OR p.client_id = $4) AND ($5::int IS NULL OR p.expiration_date BETWEEN $7::date AND $7::date + $5) AND (NOT $6::boolean OR (p.policy_checked_at IS NULL AND p.status IN ('active','bound')))
           ORDER BY p.expiration_date, p.id LIMIT $8`,
         [str(a.status) || null, str(a.line) || null, str(a.carrier) || null, client?.id ?? null, days, a.unchecked_only === true, ctx.today, int(a.limit, 25)], ctx.on);
@@ -475,7 +475,7 @@ export const APP_TOOLS: AppTool[] = [
       const f = str(a.filter) || "open";
       const rows = await q<{ total_rows: number; id: number; invoice_number: string; client: string; client_id: number; status: string; total: string; issue_date: string; due_date: string; memo: string | null; balance: string; all_balance: string }>(
         `SELECT count(*) OVER ()::int AS total_rows, x.*, sum(x.balance) OVER ()::text AS all_balance FROM (
-           SELECT i.id, i.invoice_number, c.name AS client, i.client_id, i.status, i.total, i.issue_date, i.due_date, i.memo, i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'), 0) AS balance
+           SELECT i.id, i.invoice_number, c.name AS client, i.client_id, i.status, i.total, i.issue_date, i.due_date, i.memo, (SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id) AS balance
              FROM invoices i JOIN clients c ON c.id = i.client_id
             WHERE ($2::int IS NULL OR i.client_id = $2) AND (($1 = 'open' AND i.status IN ('open','partial') AND i.total > 0) OR ($1 = 'past_due' AND i.status IN ('open','partial') AND i.total > 0 AND i.due_date < $4::date) OR ($1 = 'credits' AND i.status = 'open' AND i.total < 0) OR ($1 IN ('paid','void') AND i.status = $1))
          ) x ORDER BY x.due_date, x.id LIMIT $3`, [f, client?.id ?? null, int(a.limit, 25), ctx.today], ctx.on);
@@ -489,7 +489,7 @@ export const APP_TOOLS: AppTool[] = [
     run: async (_, ctx) => {
       const [aging, trust, carriers, drafts, producers, ledger] = await Promise.all([
         q<{ bucket: string; n: number; balance: string }>(`SELECT CASE WHEN x.due_date >= $1::date THEN 'current' WHEN x.due_date >= $1::date - 30 THEN '1-30 days' WHEN x.due_date >= $1::date - 60 THEN '31-60 days' WHEN x.due_date >= $1::date - 90 THEN '61-90 days' ELSE 'over 90 days' END AS bucket, count(*)::int AS n, sum(x.bal)::text AS balance
-          FROM (SELECT i.due_date, i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'), 0) AS bal FROM invoices i WHERE i.status IN ('open','partial') AND i.total > 0) x GROUP BY 1`, [ctx.today], ctx.on),
+          FROM (SELECT i.due_date, (SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id) AS bal FROM invoices i WHERE i.status IN ('open','partial') AND i.total > 0) x GROUP BY 1`, [ctx.today], ctx.on),
         sweepable(ctx.on), carrierPayables(),
         q<{ id: number; carrier: string; period: string; lines: number; unmatched: number }>("SELECT cs.id, ca.name AS carrier, cs.period, count(cl.id)::int AS lines, count(cl.id) FILTER (WHERE cl.match_status = 'unmatched')::int AS unmatched FROM commission_statements cs JOIN carriers ca ON ca.id = cs.carrier_id LEFT JOIN commission_lines cl ON cl.statement_id = cs.id WHERE cs.status = 'draft' GROUP BY cs.id, ca.name ORDER BY cs.period DESC LIMIT 15", [], ctx.on),
         q<{ producer: string; period: string; total: string }>("SELECT u.full_name AS producer, s.period, s.total FROM producer_statements s JOIN users u ON u.id = s.user_id WHERE s.status = 'draft' ORDER BY s.period DESC LIMIT 15", [], ctx.on),
@@ -599,7 +599,7 @@ export const APP_TOOLS: AppTool[] = [
     input_schema: { type: "object", properties: {} }, perm: "reports.all",
     run: async (_, ctx) => {
       const rows = await q<{ name: string; kind: string; am_best: string | null; admitted: boolean; commission_new_pct: string | null; commission_renewal_pct: string | null; active: boolean; premium: string; policies: number }>(
-        `SELECT ca.name, ca.kind, ca.am_best, ca.admitted, ca.commission_new_pct, ca.commission_renewal_pct, ca.active, coalesce(sum(p.premium) FILTER (WHERE p.status IN ('active','bound','pending_cancel')), 0)::text AS premium, count(p.id) FILTER (WHERE p.status IN ('active','bound','pending_cancel'))::int AS policies
+        `SELECT ca.name, ca.kind, ca.am_best, ca.admitted, ca.commission_new_pct, ca.commission_renewal_pct, ca.active, coalesce(sum(p.premium) FILTER (WHERE ${IN_FORCE()}), 0)::text AS premium, count(p.id) FILTER (WHERE ${IN_FORCE()})::int AS policies
            FROM carriers ca LEFT JOIN policies p ON p.carrier_id = ca.id GROUP BY ca.id ORDER BY coalesce(sum(p.premium) FILTER (WHERE p.status IN ('active','bound','pending_cancel')), 0) DESC, ca.name LIMIT 100`, [], ctx.on);
       return { carriers: rows.map((c) => ({ ...c, premium: money(c.premium) })), page_url: "/admin/carriers" };
     },

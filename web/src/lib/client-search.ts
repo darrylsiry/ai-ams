@@ -11,7 +11,7 @@ export const CLIENT_SCOPES = {
 } as const;
 export type ClientScope = keyof typeof CLIENT_SCOPES;
 
-const OPEN_BALANCE = `(SELECT coalesce(sum(i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'), 0)), 0)::text
+const OPEN_BALANCE = `(SELECT coalesce(sum((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id)), 0)::text
     FROM invoices i WHERE i.client_id = c.id AND i.status IN ('open','partial'))`;
 
 export const CLIENT_SEARCH_MIN = 2;

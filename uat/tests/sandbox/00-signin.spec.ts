@@ -52,7 +52,8 @@ test("sign out from the header menu ends the session; GET /signout only asks", a
   await expect(page.getByRole("link", { name: "Start next task" }), "the GET changed nothing").toBeVisible();
   await page.locator("header").getByRole("button", { name: /Kayla Owens/ }).click();
   await expect(page.getByText("Customer service rep")).toBeVisible();
-  await expect(page.getByText(`kowens@inbox.siryous.local`)).toBeVisible();
+  // The dashboard can show the same address in its empty-inbox note, so look in the menu.
+  await expect(page.getByRole("menu").getByText(`kowens@inbox.siryous.local`)).toBeVisible();
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(/\/signin\?signedout=1/);
   await expect(page.getByText("You're signed out.")).toBeVisible();

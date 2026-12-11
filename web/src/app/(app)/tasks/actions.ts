@@ -7,7 +7,7 @@ import { addDays, todayISO, whenDate } from "@/lib/format";
 import { safeReturnPath } from "@/lib/http";
 import { getSetting } from "@/lib/settings";
 import { can, currentUser, Forbidden, mayActOn } from "@/lib/user";
-import { addNote, cancelTask, completeTask, createActivity, reassignTask, resumeTask, setWaiting, snoozeTask, taskById, toggleChecklist, updateTask } from "@/lib/work";
+import { addNote, cancelTask, completeTask, createActivity, reassignTask, resumeTask, setWaiting, snoozeTask, TASK_CLOSED, taskById, toggleChecklist, updateTask } from "@/lib/work";
 import { coverageDeadline, lastSnoozeDay } from "@/lib/priority";
 import { policyShortcut } from "@/lib/task-shortcuts";
 import { one } from "@/lib/db";
@@ -23,6 +23,10 @@ const back = async (fallback = "/") => {
 };
 const withMsg = (path: string, key: "msg" | "error", text: string) => `${path}${path.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(text)}`;
 const id = (f: FormData) => Number(f.get("id"));
+/** A stale page acting on a task someone has since closed gets a message, not an error page (CR-064). */
+async function live<T>(fn: () => Promise<T>): Promise<T> {
+  try { return await fn(); } catch (err) { if ((err as Error).message === TASK_CLOSED) redirect(withMsg(await back(), "error", TASK_CLOSED)); throw err; }
+}
 /** What a person may write. System notes come only from the app (SEC-034). */
 const NOTE_KINDS = ["note", "call", "email_out"];
 
@@ -43,7 +47,7 @@ function done(path: string, msg: string, undo?: number, follow?: number | null):
 export async function completeAction(f: FormData) {
   const u = await mayAct(id(f));
   const follow = Number(f.get("follow_up_days") || 0) || null;
-  const followId = await completeTask(id(f), u, String(f.get("outcome") ?? "").trim(), follow);
+  const followId = await live(() => completeTask(id(f), u, String(f.get("outcome") ?? "").trim(), follow));
   // Every way of finishing offers Undo, and Undo also withdraws the follow-up it made (UX-006).
   const extra = `&undo=${id(f)}${followId ? `&follow=${followId}` : ""}`;
   if (f.get("next") === "1") { revalidatePath("/", "layout"); redirect(`/tasks/next?msg=${encodeURIComponent(followId ? `Follow-up set for ${whenDate(addDays(todayISO(), follow!))}.` : "Here's your next task.")}${extra}`); }
@@ -67,7 +71,7 @@ export async function snoozeAction(f: FormData) {
   if (deadline && until > lastSnoozeDay(deadline)) redirect(withMsg(await back(), "error", lastSnoozeDay(deadline) <= todayISO()
     ? `This can't be snoozed: coverage is at risk on ${whenDate(deadline)}. Resolve it, or set it waiting on someone.`
     : `This can't wait past ${whenDate(lastSnoozeDay(deadline))}: coverage is at risk on ${whenDate(deadline)}.`));
-  await snoozeTask(id(f), u, until);
+  await live(() => snoozeTask(id(f), u, until));
   if (f.get("next") === "1") { revalidatePath("/", "layout"); redirect("/tasks/next?msg=" + encodeURIComponent(`Snoozed to ${whenDate(until)}.`)); }
   done(await back(), `Snoozed until ${whenDate(until)}`);
 }
@@ -77,7 +81,7 @@ export async function waitingAction(f: FormData) {
   const on = String(f.get("waiting_on") || "client");
   const days = await getSetting<Record<string, number>>("waiting_followup_days", { client: 3, carrier: 5, internal: 2, other: 3 });
   const followUp = String(f.get("follow_up_date") || "") || addDays(todayISO(), days[on] ?? days.other ?? 3);
-  await setWaiting(id(f), u, on, followUp, String(f.get("comment") ?? "").trim() || undefined);
+  await live(() => setWaiting(id(f), u, on, followUp, String(f.get("comment") ?? "").trim() || undefined));
   if (f.get("next") === "1") { revalidatePath("/", "layout"); redirect("/tasks/next?msg=" + encodeURIComponent(`Waiting on ${on} until ${whenDate(followUp)}.`)); }
   done(await back(), `Waiting on ${on} — back in your queue ${whenDate(followUp)}`);
 }

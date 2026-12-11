@@ -10,6 +10,7 @@ import { todayISO } from "@/lib/format";
 import { safeLocalPath } from "@/lib/http";
 import { rejected, type FormState } from "@/lib/form-state";
 import { requirePerm } from "@/lib/user";
+import { parseCsvStatement } from "@/lib/commission-csv";
 
 const go = (path: string, key: "msg" | "error", text: string): never => { revalidatePath("/accounting", "layout"); redirect(`${path}${path.includes("?") ? "&" : "?"}${key}=${encodeURIComponent(text)}`); };
 const money = (v: FormDataEntryValue | null) => Number(String(v ?? "").replace(/[$,\s]/g, "")) || 0;
@@ -112,20 +113,6 @@ export async function newStatementAction(f: FormData) {
   const got = await one<{ matched: number; variance: number; unmatched: number }>(`SELECT count(*) FILTER (WHERE match_status = 'matched')::int AS matched, count(*) FILTER (WHERE match_status = 'variance')::int AS variance,
       count(*) FILTER (WHERE match_status = 'unmatched')::int AS unmatched FROM commission_lines WHERE statement_id = $1`, [id]);
   go(`/accounting/commissions/${id}`, "msg", lines.length ? `${lines.length} ${lines.length === 1 ? "line" : "lines"}: ${got!.matched} matched, ${got!.variance} with a variance, ${got!.unmatched} unmatched.` : "Statement created. Add its lines below.");
-}
-
-/** Carrier CSV: finds the policy, insured, premium, rate and commission columns by header name. */
-function parseCsvStatement(text: string) {
-  const rows = text.split(/\r?\n/).filter((l) => l.trim()).map((l) => { const out: string[] = []; let cur = "", qd = false; for (const ch of l) { if (ch === '"') qd = !qd; else if (ch === "," && !qd) { out.push(cur); cur = ""; } else cur += ch; } out.push(cur); return out.map((x) => x.trim()); });
-  if (rows.length < 2) return [];
-  const h = rows[0].map((x) => x.toLowerCase());
-  const col = (...names: string[]) => h.findIndex((x) => names.some((n) => x.includes(n)));
-  const ip = col("policy"), ii = col("insured", "name"), ie = col("effective", "eff"), it = col("trans", "type"), ipr = col("premium"), ir = col("rate", "%"), ic = col("commission", "comm");
-  if (ip < 0 || ic < 0) return [];
-  const num = (v?: string) => Number(String(v ?? "").replace(/[$,()\s]/g, "")) * (/\(.*\)/.test(v ?? "") ? -1 : 1) || 0;
-  return rows.slice(1).filter((r) => r[ip]).map((r) => ({ policy_number: r[ip], insured_name: ii >= 0 ? r[ii] : null, effective_date: ie >= 0 && /^\d{4}-\d{2}-\d{2}$/.test(r[ie]) ? r[ie] : null,
-    transaction_kind: it >= 0 ? (r[it].toLowerCase().startsWith("ren") ? "renewal" : r[it].toLowerCase().startsWith("end") ? "endorsement" : r[it].toLowerCase().startsWith("can") ? "cancellation" : "new") : "new",
-    premium: ipr >= 0 ? num(r[ipr]) : 0, rate_pct: ir >= 0 ? num(r[ir]) || null : null, commission: num(r[ic]) }));
 }
 
 /** A posted statement fed the ledger and producer statements, so its lines stay as they were (CR-032). */

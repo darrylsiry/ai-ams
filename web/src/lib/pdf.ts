@@ -183,7 +183,7 @@ export async function documentFilename(kind: RenderKind, id: number, on?: Querya
 
 export async function idCards(policyId: number): Promise<Buffer> {
   const p = await policy(policyId); if (!p) throw new Error("Policy not found");
-  const vehicles = await q<{ label: string; data: { vin?: string } }>("SELECT i.label, i.data FROM policy_items pi JOIN insured_items i ON i.id = pi.item_id WHERE pi.policy_id = $1 AND i.kind = 'vehicle'", [policyId]);
+  const vehicles = await q<{ label: string; data: { vin?: string; identifier?: string } }>("SELECT i.label, i.data FROM policy_items pi JOIN insured_items i ON i.id = pi.item_id WHERE pi.policy_id = $1 AND i.kind = 'vehicle'", [policyId]);
   const a = await agency();
   const d = await Doc.create();
   d.header(a, "Automobile insurance identification cards", `${p.client_name} · ${p.policy_number}`);
@@ -196,12 +196,18 @@ export async function idCards(policyId: number): Promise<Buffer> {
     d.text(`Policy: ${p.policy_number}`, { x: 60, size: 9 });
     d.text(`Effective ${usDate(p.effective_date)}  Expires ${usDate(p.expiration_date)}`, { x: 60, size: 9 });
     d.text(`Vehicle: ${v.label}`, { x: 60, size: 9 });
-    d.text(`VIN: ${v.data?.vin ?? "-"}`, { x: 60, size: 9 });
+    // Vehicles added in the app keep the VIN as data.identifier; the seed uses data.vin (CR-063).
+    d.text(`VIN: ${v.data?.vin || v.data?.identifier || "-"}`, { x: 60, size: 9 });
     d.text(`Insured: ${p.client_name}`, { x: 60, size: 9 });
     d.text(`Agency: ${a.name} ${a.phone}`, { x: 60, size: 8 });
     d.y = top - 130;
   }
   d.footer("Keep in the vehicle. Generated from the agency record");
+  // A card for a policy that isn't in force would pass for proof of insurance, so it says so on its face (CR-063).
+  const today = todayISO();
+  const lapsed = !["active", "bound", "pending_cancel"].includes(p.status) ? p.status.replace(/_/g, " ").toUpperCase()
+    : p.expiration_date < today ? "EXPIRED" : p.effective_date > today ? "NOT YET IN FORCE" : null;
+  if (lapsed) d.watermark(`${lapsed} - NOT PROOF OF INSURANCE`);
   return d.bytes();
 }
 
@@ -210,7 +216,7 @@ export async function invoice(invoiceId: number): Promise<Buffer> {
     `SELECT i.*, c.name AS client_name, c.address1, c.city, c.state, c.zip, p.policy_number FROM invoices i JOIN clients c ON c.id = i.client_id LEFT JOIN policies p ON p.id = i.policy_id WHERE i.id = $1`, [invoiceId]);
   if (!i) throw new Error("Invoice not found");
   const lines = await q<{ description: string; amount: string }>("SELECT description, amount FROM invoice_lines WHERE invoice_id = $1 ORDER BY id", [invoiceId]);
-  const paid = await one<{ p: string }>("SELECT coalesce(sum(ra.amount),0)::text AS p FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = $1 AND r.status = 'finalized'", [invoiceId]);
+  const paid = await one<{ p: string }>("SELECT paid::text AS p FROM invoice_balances WHERE invoice_id = $1", [invoiceId]);
   const a = await agency();
   const d = await Doc.create();
   const balance = Math.round((Number(i.total) - Number(paid?.p ?? 0)) * 100) / 100;

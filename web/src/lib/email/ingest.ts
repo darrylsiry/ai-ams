@@ -7,7 +7,7 @@ import { storedMime } from "../http";
 import { DEFAULTS, getSetting } from "../settings";
 import type { User } from "../user";
 import { createActivity, noteOnOpenNonpay, systemNote } from "../work";
-import { detectForward, newContent, stripSubjectPrefixes, type Address, type ParsedEmail } from "./parse";
+import { detectForward, newContent, stripSubjectPrefixes, tidyEmail, type Address, type ParsedEmail } from "./parse";
 import { classifyByRules, dueDateFor, policyNumberCandidates, type Classification } from "./rules";
 
 // Email to action item (WRK-20, WRK-21). An email reaches the AMS by being forwarded or copied to
@@ -91,7 +91,8 @@ export type IngestResult = { emailId: number; activityId: number | null; duplica
  * File one inbound email and create its action item. Idempotent on Message-ID: a provider retrying
  * a webhook gets the original result back.
  */
-export async function ingestEmail(e: ParsedEmail, opts: { source?: string; actor?: string } = {}): Promise<IngestResult> {
+export async function ingestEmail(raw: ParsedEmail, opts: { source?: string; actor?: string } = {}): Promise<IngestResult> {
+  const e = tidyEmail(raw);
   const messageId = e.messageId || `<generated-${createHash("sha256").update(`${e.from.addr}|${e.subject}|${e.text}`).digest("hex").slice(0, 24)}@siryous-ams>`;
   const existing = await one<{ id: number; activity_id: number | null; classification: Classification; classified_by: string }>(
     "SELECT id, activity_id, classification, classified_by FROM emails WHERE message_id = $1", [messageId]);
@@ -182,6 +183,7 @@ export async function ingestEmail(e: ParsedEmail, opts: { source?: string; actor
     let activityId: number | null = null;
     if (!c!.auto_reply) {
       const description = [unverified, holdAttachments ? "Attachments are held on the email until you confirm the client." : "", classifiedBy === "ai" ? `AI summary of an external email: ${c!.summary}` : c!.summary, c!.requested_change ? `Requested change: ${c!.requested_change}` : "", staffNote ? `Note from ${routing.forwardedBy?.full_name ?? "staff"}: ${staffNote}` : "",
+        e.droppedAttachments?.length ? `Not kept from this email, ask the sender to send again another way: ${e.droppedAttachments.join(", ")}.` : "",
         `From ${sender.name ? `${sender.name} ` : ""}<${sender.addr}> · "${subject}"`].filter(Boolean).join("\n\n");
       const joined = code.code === "NONPAY" && policyId ? await noteOnOpenNonpay(policyId, `Another non-pay email: "${subject}" from ${sender.addr}`, t) : null;
       activityId = joined ?? await createActivity({

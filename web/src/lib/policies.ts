@@ -5,6 +5,7 @@ import { db, one, q, tx, type Queryable } from "./db";
 import { addDays, todayISO } from "./format";
 import { LOBS } from "./ref";
 import type { User } from "./user";
+import type { PolicyCheckResult } from "./ai";
 import { createActivity } from "./work";
 
 // Policy lifecycle (POL-01..63, REN-09..18). Each action writes the policy change, a lineage row in
@@ -21,10 +22,22 @@ export type PolicyInput = {
   newRenewal?: "new" | "renewal" | "rewrite"; priorPolicyId?: number | null; opportunityId?: number | null; coverages?: CoverageInput[];
 };
 
+/** The term's end: the same day of the month, or that month's last day when it is shorter (CR-056). */
 export function expirationFor(effective: string, months: number): string {
-  const d = new Date(`${effective}T12:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return d.toISOString().slice(0, 10);
+  const [y, m, day] = effective.split("-").map(Number);
+  const index = y * 12 + (m - 1) + months;
+  const ty = Math.floor(index / 12), tm = index % 12;
+  const last = new Date(Date.UTC(ty, tm + 1, 0)).getUTCDate();
+  return `${ty}-${String(tm + 1).padStart(2, "0")}-${String(Math.min(day, last)).padStart(2, "0")}`;
+}
+
+/**
+ * Close a policy's open work of the given kinds when its status makes it moot (CR-060): reinstating ends the
+ * non-pay chase, cancelling ends the renewal, the carrier's policy ends the binder watch.
+ */
+export async function closePolicyTasks(policyId: number, codes: string[], outcome: string, username: string, c: Queryable) {
+  await c.query(`UPDATE activities SET status = 'done', outcome = $3, completed_at = now(), completed_by_id = (SELECT id FROM users WHERE username = $4)
+                  WHERE policy_id = $1 AND code = ANY($2) AND status IN ('open','waiting')`, [policyId, codes, outcome, username]);
 }
 
 export async function createPolicy(input: PolicyInput, user: Pick<User, "id" | "username">, on?: Queryable): Promise<number> {
@@ -46,7 +59,8 @@ export async function createPolicy(input: PolicyInput, user: Pick<User, "id" | "
         input.isAdmitted, input.paymentPlan, input.financeCompanyId ?? null, input.newRenewal ?? "new", input.priorPolicyId ?? null,
         input.producerId ?? client.producer_id, am, input.binderNumber ?? null, input.binderExpires ?? null, input.opportunityId ?? null, input.status === "active" ? new Date() : null], c);
     const id = p!.id;
-    const lines = input.lines.length ? input.lines : [input.lob];
+    // The ticked lines are in addition to the primary one, not instead of it (CR-067).
+    const lines = [...new Set([input.lob, ...input.lines])];
     const each = Math.round((input.premium / lines.length) * 100) / 100;
     for (const lob of lines) await c.query("INSERT INTO policy_lines (policy_id, lob, premium) VALUES ($1,$2,$3)", [id, lob, each]);
     for (const cv of input.coverages ?? []) {
@@ -99,8 +113,20 @@ export async function markIssued(policyId: number, user: Pick<User, "username">,
     else if (p?.policy_number.startsWith("PENDING-")) throw new Error("Enter the carrier's policy number to mark it received.");
     await c.query("UPDATE policies SET status = CASE WHEN status = 'bound' THEN 'active' ELSE status END, issued_at = now(), updated_at = now() WHERE id = $1", [policyId]);
     await c.query("UPDATE policy_transactions SET status = 'issued', issued_at = now() WHERE policy_id = $1 AND kind IN ('new','renewal','rewrite') AND status = 'pending'", [policyId]);
+    await closePolicyTasks(policyId, ["BINDER-EXP"], "Carrier policy received", user.username, c);
     await audit({ actor: user.username, action: "policy.issued", entityType: "policy", entityId: policyId, summary: "Carrier policy received and issued" }, c);
   });
+}
+
+/**
+ * What a Claude policy check comes to (CR-055): the note to keep, and whether it counts as the check.
+ * A PDF Claude couldn't read is kept on file but doesn't mark the policy checked.
+ */
+export function policyCheckOutcome(r: PolicyCheckResult): { summary: string; checked: boolean } {
+  if (r.overall === "unreadable") return { summary: `Claude couldn't read the policy PDF. ${r.summary}`.trim(), checked: false };
+  if (r.overall === "matches") return { summary: `Claude: policy matches the agency record. ${r.summary}`.trim(), checked: true };
+  const n = r.discrepancies.length;
+  return { summary: `Claude found ${n} discrepanc${n === 1 ? "y" : "ies"}: ${r.discrepancies.map((d) => `${d.field} (${d.severity}): record "${d.ams_value}" vs policy "${d.document_value}". ${d.note}`).join(" | ")}`, checked: true };
 }
 
 export async function recordPolicyCheck(policyId: number, user: Pick<User, "username">, result: string) {
@@ -166,6 +192,7 @@ async function completeCancellation(p: { id: number; client_id: number; policy_n
     await createActivity({ code: "CANC-REQ", subject: `Notify finance company: ${p.policy_number} cancelled ${date}`, ownerId: p.account_manager_id, clientId: p.client_id, policyId: p.id, source: "system", actor: username }, c);
   }
   await flagCertificates(p.id, "cancelled", username, c);
+  await closePolicyTasks(p.id, ["REN-REVIEW", "REN-PROC", "REN-REMKT"], "Policy cancelled", username, c);
 }
 
 type CancelRow = { id: number; status: string; client_id: number; policy_number: string; bill_mode: string; account_manager_id: number | null; finance_company_id: number | null; cancel_date: string | null; cancel_reason: string | null; return_premium: string | null };
@@ -200,10 +227,17 @@ export async function confirmNonpayCancellation(policyId: number, user: Pick<Use
   await (on ? run(on) : tx(run));
 }
 
-export async function cancelPolicy(policyId: number, k: { date: string; reason: string; method: string; returnPremium: number; pending: boolean }, user: Pick<User, "id" | "username">) {
-  await tx(async (c) => {
-    const p = await one<CancelRow>(`SELECT ${CANCEL_COLS} FROM policies WHERE id = $1 FOR UPDATE`, [policyId], c);
+/**
+ * Returns "pending" when the policy stays in force until the date: a non-pay notice, or any cancellation dated
+ * in the future, which the daily job finalizes once its date passes (CR-058). Otherwise "cancelled".
+ */
+export async function cancelPolicy(policyId: number, k: { date: string; reason: string; method: string; returnPremium: number; pending: boolean }, user: Pick<User, "id" | "username">): Promise<"pending" | "cancelled"> {
+  return tx(async (c) => {
+    const p = await one<CancelRow & { effective_date: string; expiration_date: string }>(`SELECT ${CANCEL_COLS}, effective_date, expiration_date FROM policies WHERE id = $1 FOR UPDATE`, [policyId], c);
     if (!p) throw new Error("Policy not found");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(k.date)) throw new Error("Enter the cancellation date.");
+    if (k.date < p.effective_date || k.date > p.expiration_date) throw new Error(`The cancellation date must fall within the term (${p.effective_date} to ${p.expiration_date}).`);
+    k = { ...k, pending: k.pending || k.date > todayISO() };
     // Cancelling twice would credit the client twice (CR-011).
     if (!["active", "bound", "pending_cancel"].includes(p.status)) throw new Error(`A policy that is ${p.status.replace("_", " ")} can't be cancelled.`);
     // A return premium becomes a client credit with a Refund button, so it can't exceed what the term cost (SEC-031).
@@ -224,6 +258,7 @@ export async function cancelPolicy(policyId: number, k: { date: string; reason: 
     if (!k.pending) await completeCancellation(p, t!.id, k.date, k.returnPremium, user.username, c);
     await audit({ actor: user.username, action: k.pending ? "policy.pending_cancel" : "policy.cancelled", entityType: "policy", entityId: policyId,
       summary: `${k.pending ? "Pending cancellation" : "Cancelled"} ${k.date}: ${k.reason}` }, c);
+    return k.pending ? "pending" : "cancelled";
   });
 }
 
@@ -245,6 +280,7 @@ export async function reinstatePolicy(policyId: number, note: string, user: Pick
     await c.query("UPDATE policy_transactions SET status = 'not_issued' WHERE policy_id = $1 AND kind = 'cancellation' AND status = 'pending'", [policyId]);
     await c.query(`INSERT INTO policy_transactions (policy_id, kind, status, effective_date, description, created_by_id, issued_at)
                    VALUES ($1,'reinstatement','issued',current_date,$2,$3,now())`, [policyId, note || "Reinstated", user.id]);
+    await closePolicyTasks(policyId, ["NONPAY", "UW-CANC", "CANC-REQ"], "Policy reinstated", user.username, c);
     await audit({ actor: user.username, action: "policy.reinstated", entityType: "policy", entityId: policyId, summary: note || "Reinstated" }, c);
   });
 }
@@ -290,10 +326,14 @@ export async function renewPolicy(policyId: number, d: RenewalDraft, user: Pick<
     const lines = (await q<{ lob: string }>("SELECT lob FROM policy_lines WHERE policy_id = $1", [policyId], c)).map((l) => l.lob);
     const coverages = await q<CoverageInput>("SELECT lob, code, description, limit_text, deductible_text, premium FROM coverages WHERE policy_id = $1", [policyId], c);
     const ratio = Number(p.premium) ? d.premium / Number(p.premium) : 1;
+    // A rewrite to another carrier is placed afresh: no wholesaler carried over, and admitted status from the new carrier (CR-054).
+    const moved = d.carrierId !== p.carrier_id;
+    const carrier = moved ? await one<{ admitted: boolean }>("SELECT admitted FROM carriers WHERE id = $1", [d.carrierId], c) : null;
+    if (moved && !carrier) throw new Error("Carrier not found");
     const id = await createPolicy({
-      clientId: p.client_id, policyNumber: d.policyNumber, carrierId: d.carrierId, wholesalerId: p.wholesaler_id, lob: p.lob, lines,
+      clientId: p.client_id, policyNumber: d.policyNumber, carrierId: d.carrierId, wholesalerId: moved ? null : p.wholesaler_id, lob: p.lob, lines,
       effectiveDate: d.effectiveDate, termMonths: d.termMonths, premium: d.premium, commissionPct: d.commissionPct, billMode: d.billMode,
-      isAdmitted: p.is_admitted, paymentPlan: p.payment_plan, financeCompanyId: p.finance_company_id, description: p.description,
+      isAdmitted: moved ? carrier!.admitted : p.is_admitted, paymentPlan: p.payment_plan, financeCompanyId: p.finance_company_id, description: p.description,
       producerId: p.producer_id, accountManagerId: p.account_manager_id, status: "active", newRenewal: d.carrierId === p.carrier_id ? "renewal" : "rewrite",
       priorPolicyId: policyId, coverages: coverages.map((cv) => ({ ...cv, premium: cv.premium != null ? Math.round(Number(cv.premium) * ratio) : null })),
     }, user, c);

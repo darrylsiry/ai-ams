@@ -19,10 +19,10 @@ export default async function NewReceipt({ searchParams }: { searchParams: Promi
   const clientId = Number(sp.client) || null;
   const picked = await pickedClient(clientId);
   const invoices = clientId ? await q<ReceiptInvoice>(`SELECT i.id, i.invoice_number, i.due_date, i.total, i.memo,
-    (i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0))::text AS bal
+    ((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id))::text AS bal
     FROM invoices i WHERE i.client_id = $1 AND i.status IN ('open','partial') AND i.total > 0 ORDER BY i.due_date, i.id`, [clientId]) : [];
   // Credits aren't paid by a receipt, and netting them into its amount would leave both open (CR-037).
-  const credit = clientId ? await one<{ v: string | null }>(`SELECT sum(-(i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)))::text AS v
+  const credit = clientId ? await one<{ v: string | null }>(`SELECT sum(-((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id)))::text AS v
     FROM invoices i WHERE i.client_id = $1 AND i.status = 'open' AND i.total < 0`, [clientId]) : null;
   return (
     <div className="max-w-4xl">

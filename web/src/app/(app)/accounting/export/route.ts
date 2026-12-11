@@ -20,6 +20,8 @@ export async function GET(req: Request) {
   const kind = p.get("kind") ?? "summary";
   if (!["summary", "detail", "iif", "trust"].includes(kind)) return new Response("Unknown export", { status: 400 });
   const month = p.get("month") ?? todayISO().slice(0, 7);
+  // scope=unexported: only what was posted after the month was marked exported, so a late entry can be sent alone (CR-068).
+  const late = p.get("scope") === "unexported";
   let body = "", name = "", type = "text/csv; charset=utf-8";
   if (kind === "trust") {
     const s = await sweepable();
@@ -27,10 +29,10 @@ export async function GET(req: Request) {
     name = `premium-trust-${todayISO()}.csv`;
   } else {
     const rows = await q<{ entry_date: string; journal: string; account: Account; debit: string; credit: string; memo: string; ref_type: string | null; ref_id: number | null }>(
-      "SELECT entry_date, journal, account, debit, credit, memo, ref_type, ref_id FROM ledger_entries WHERE to_char(entry_date, 'YYYY-MM') = $1 ORDER BY entry_date, id", [month]);
+      `SELECT entry_date, journal, account, debit, credit, memo, ref_type, ref_id FROM ledger_entries WHERE to_char(entry_date, 'YYYY-MM') = $1 ${late ? "AND exported_batch IS NULL" : ""} ORDER BY entry_date, id`, [month]);
     if (kind === "detail") {
       body = csv([["date", "journal", "gl_account", "account", "debit", "credit", "memo", "source", "source_id"], ...rows.map((r) => [r.entry_date, r.journal, GL[r.account], ACCOUNT_LABEL[r.account], r.debit, r.credit, r.memo, r.ref_type, r.ref_id])]);
-      name = `ams-journal-detail-${month}.csv`;
+      name = `ams-journal-detail-${month}${late ? "-unexported" : ""}.csv`;
     } else {
       const sums = new Map<Account, { d: number; c: number }>();
       for (const r of rows) { const s = sums.get(r.account) ?? { d: 0, c: 0 }; s.d += Number(r.debit); s.c += Number(r.credit); sums.set(r.account, s); }
@@ -43,10 +45,10 @@ export async function GET(req: Request) {
         for (const [a, s] of sums) { const amt = (s.d - s.c).toFixed(2); lines.push(`${first ? "TRNS" : "SPL"}\tGENERAL JOURNAL\t${date.slice(5, 7)}/${date.slice(8)}/${date.slice(0, 4)}\t${GL[a]}\t${amt}\tsiryous AMS ${month}`); first = false; }
         lines.push("ENDTRNS");
         body = lines.join("\n") + "\n";
-        name = `ams-journal-${month}.iif`;
+        name = `ams-journal-${month}${late ? "-unexported" : ""}.iif`;
       } else {
         body = csv([["date", "gl_account", "debit", "credit", "memo"], ...[...sums].map(([a, s]) => [date, GL[a], Math.max(0, s.d - s.c).toFixed(2), Math.max(0, s.c - s.d).toFixed(2), `siryous AMS ${month}`])]);
-        name = `ams-journal-summary-${month}.csv`;
+        name = `ams-journal-summary-${month}${late ? "-unexported" : ""}.csv`;
       }
     }
   }

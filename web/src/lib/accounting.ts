@@ -115,16 +115,14 @@ export async function createInvoice(
 
 export async function invoiceBalance(invoiceId: number, on: Queryable = db): Promise<number> {
   const r = await one<{ bal: string }>(
-    `SELECT (i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id
-                                 WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0))::text AS bal FROM invoices i WHERE i.id = $1`, [invoiceId], on);
+    `SELECT ((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id))::text AS bal FROM invoices i WHERE i.id = $1`, [invoiceId], on);
   return Number(r?.bal ?? 0);
 }
 
 /** What a client still owes on open agency-bill invoices, credits not netted. */
 export async function clientOwed(clientId: number, on: Queryable = db): Promise<number> {
   const r = await one<{ owed: string }>(
-    `SELECT coalesce(sum(i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id
-                                             WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)),0)::text AS owed
+    `SELECT coalesce(sum((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id)),0)::text AS owed
        FROM invoices i WHERE i.client_id = $1 AND i.status IN ('open','partial') AND i.total > 0`, [clientId], on);
   return round(Number(r?.owed ?? 0));
 }
@@ -279,7 +277,19 @@ export async function reverseReceipt(receiptId: number, reason: string, user: Pi
     if (over && Math.abs((await invoiceBalance(over.id, c)) - Number(over.total)) > 0.004) throw new Error("The overpayment on this receipt has been refunded or applied. Undo that first.");
     if (over) await c.query("UPDATE invoices SET status = 'void' WHERE id = $1", [over.id]);
     await c.query("UPDATE receipts SET status = 'reversed', reversed_reason = $2 WHERE id = $1", [receiptId, why]);
-    for (const a of await q<{ invoice_id: number }>("SELECT invoice_id FROM receipt_applications WHERE receipt_id = $1", [receiptId], c)) await refreshInvoiceStatus(a.invoice_id, c);
+    const reopened = await q<{ invoice_id: number }>("SELECT invoice_id FROM receipt_applications WHERE receipt_id = $1", [receiptId], c);
+    for (const a of reopened) await refreshInvoiceStatus(a.invoice_id, c);
+    // Money that bounced puts each invoice it paid back in someone's queue, whatever was chased before (CR-059).
+    if (!refund) {
+      const { createActivity } = await import("./work");
+      const open = await q<{ id: number; invoice_number: string; client_id: number; policy_id: number | null; owner: number | null; client: string }>(
+        `SELECT i.id, i.invoice_number, i.client_id, i.policy_id, c.account_manager_id AS owner, c.name AS client FROM invoices i JOIN clients c ON c.id = i.client_id
+          WHERE i.id = ANY($1) AND i.status IN ('open','partial') AND i.total > 0`, [reopened.map((a) => a.invoice_id)], c);
+      for (const i of open) {
+        await createActivity({ code: "BILL-INQ", priority: "high", subject: `Payment reversed: ${i.client} invoice ${i.invoice_number} is open again`, description: `${r.receipt_number} reversed: ${why}.`,
+          ownerId: i.owner, clientId: i.client_id, policyId: i.policy_id, source: "system", autoKey: `nsf:${receiptId}:${i.id}`, actor: user.username }, c);
+      }
+    }
     await post({ date: todayISO(), memo: `${refund ? "Void of refund" : "Reversal of"} ${r.receipt_number}: ${why}`, refType: "receipt", refId: receiptId, clientId: r.client_id },
       refund ? [{ account: "trust_cash", debit: -amount }, { account: "premium_receivable", credit: -amount }]
         : [{ account: "premium_receivable", debit: amount }, { account: "trust_cash", credit: amount }], c);
@@ -344,7 +354,7 @@ export async function sweepable(on: Queryable = db): Promise<{ trust: number; ow
   const u = await q<{ payable_to: string; carrier_id: number | null; v: string }>(`
     SELECT il.payable_to, il.carrier_id, sum(CASE WHEN il.payable_to = 'carrier' THEN il.payable_amount ELSE il.amount END * x.bal / nullif(x.total, 0))::text AS v
       FROM (SELECT i.id, i.total,
-                   i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'), 0) AS bal
+                   (SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id) AS bal
               FROM invoices i WHERE i.status IN ('open','partial') AND i.total > 0) x
       JOIN invoice_lines il ON il.invoice_id = x.id
      WHERE x.bal > 0 AND il.payable_to IN ('carrier','state')
@@ -361,7 +371,7 @@ export async function sweepable(on: Queryable = db): Promise<{ trust: number; ow
   const taxes = round(Math.max(0, -b.tax_payable - uncollectedTax));
   // Return premium credited to clients and not yet refunded is their money, whether or not the carrier has sent its share back (CR-001).
   const cr = await one<{ v: string }>(`
-    SELECT coalesce(sum(-(i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'), 0))), 0)::text AS v
+    SELECT coalesce(sum(-((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id))), 0)::text AS v
       FROM invoices i WHERE i.status = 'open' AND i.total < 0`, [], on);
   const credits = round(Number(cr?.v ?? 0));
   const owed = round(carriers + taxes + Math.max(0, -b.refunds_payable) + credits);
@@ -523,8 +533,7 @@ export async function aging(asOf = todayISO()) {
   return q<{ client_id: number; client: string; current: string; d30: string; d60: string; d90: string; total: string }>(
     `WITH bal AS (
        SELECT i.id, i.client_id, i.due_date,
-              i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id
-                                   WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0) AS bal
+              (SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id) AS bal
          FROM invoices i WHERE i.status IN ('open','partial'))
      SELECT b.client_id, c.name AS client,
             sum(CASE WHEN $1::date - b.due_date <= 0 THEN bal ELSE 0 END)::text AS current,

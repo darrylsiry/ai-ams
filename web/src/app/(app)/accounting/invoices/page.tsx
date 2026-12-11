@@ -25,12 +25,12 @@ export default async function Invoices({ searchParams }: { searchParams: Promise
   const at = paging(sp.page, count!.n);
   const rows = await q<{ id: number; invoice_number: string; client_id: number; client: string; policy_number: string | null; issue_date: string; due_date: string; total: string; paid: string; status: string; memo: string | null }>(`
     SELECT i.id, i.invoice_number, i.client_id, c.name AS client, p.policy_number, i.issue_date, i.due_date, i.total, i.status, i.memo,
-           coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)::text AS paid
+           (SELECT ib.paid FROM invoice_balances ib WHERE ib.invoice_id = i.id)::text AS paid
       FROM invoices i JOIN clients c ON c.id = i.client_id LEFT JOIN policies p ON p.id = i.policy_id WHERE ${where} ORDER BY i.due_date DESC, i.id DESC LIMIT ${at.size} OFFSET ${at.offset}`);
   // What each client with a credit on this page still owes, for the refund question and its confirmation (CR-053).
   const creditClients = [...new Set(rows.filter((r) => r.status === "open" && Number(r.total) < 0).map((r) => r.client_id))];
   const owed = new Map((creditClients.length ? await q<{ client_id: number; owed: string }>(`
-    SELECT i.client_id, round(sum(i.total - coalesce((SELECT sum(ra.amount) FROM receipt_applications ra JOIN receipts r ON r.id = ra.receipt_id WHERE ra.invoice_id = i.id AND r.status = 'finalized'),0)), 2)::text AS owed
+    SELECT i.client_id, round(sum((SELECT ib.balance FROM invoice_balances ib WHERE ib.invoice_id = i.id)), 2)::text AS owed
       FROM invoices i WHERE i.client_id = ANY($1) AND i.status IN ('open','partial') AND i.total > 0 GROUP BY i.client_id`, [creditClients]) : []).map((o) => [o.client_id, Number(o.owed)]));
   return (
     <div>

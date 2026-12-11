@@ -1,6 +1,6 @@
 import { q } from "./db";
 import { addDays, todayISO } from "./format";
-import { lobLabel } from "./ref";
+import { IN_FORCE, lobLabel } from "./ref";
 
 // Report datasets (RPT-01..20). Each returns plain rows; the report pages render them and the CSV
 // route exports exactly the same rows, so screen and download never disagree.
@@ -99,7 +99,7 @@ export async function bookBy(dim: "lob" | "carrier" | "am" | "type") {
   const col = { lob: "p.lob", carrier: "ca.name", am: "coalesce(u.full_name,'Unassigned')", type: "p.business_type" }[dim];
   const rows = await q<{ key: string; policies: number; clients: number; premium: string; commission: string }>(`
     SELECT ${col} AS key, count(*)::int AS policies, count(DISTINCT p.client_id)::int AS clients, sum(p.premium)::text AS premium, sum(p.premium * p.commission_pct / 100)::text AS commission
-    FROM policies p JOIN carriers ca ON ca.id = p.carrier_id LEFT JOIN users u ON u.id = p.account_manager_id WHERE p.status IN ('active','bound','pending_cancel') GROUP BY 1 ORDER BY sum(p.premium) DESC`);
+    FROM policies p JOIN carriers ca ON ca.id = p.carrier_id LEFT JOIN users u ON u.id = p.account_manager_id WHERE ${IN_FORCE()} GROUP BY 1 ORDER BY sum(p.premium) DESC`);
   return dim === "lob" ? rows.map((x) => ({ ...x, key: lobLabel(x.key) })) : rows;
 }
 

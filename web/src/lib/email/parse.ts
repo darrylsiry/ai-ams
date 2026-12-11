@@ -22,10 +22,35 @@ export type ParsedEmail = {
   attachments: Attachment[];
   /** The provider's SPF or DKIM result shows the From domain is genuine (SEC-008). The From header alone proves nothing. */
   senderVerified?: boolean;
+  /** Attachments not kept: too large, or past the limit. Named on the task so staff can ask for them (CR-065). */
+  droppedAttachments?: string[];
 };
 
 const MAX_ATTACHMENTS = 20;
-const cap = (list: Attachment[]) => list.filter((a) => a.data.length <= MAX_ATTACHMENT).slice(0, MAX_ATTACHMENTS);
+
+/** Postgres refuses NUL in text, so one stray byte would fail the insert on every retry (CR-061). */
+const noNul = (v: string) => v.replace(/\u0000/g, "");
+const tidyAddress = (a: Address): Address => ({ addr: noNul(a.addr), name: a.name == null ? null : noNul(a.name) });
+
+/**
+ * Make a parsed email safe to store (CR-061, CR-065): a date Postgres accepts, no NUL bytes, and the attachment
+ * limits applied, with whatever was left out named. Safe to run twice.
+ */
+export function tidyEmail(e: ParsedEmail): ParsedEmail {
+  const date = e.date instanceof Date && !Number.isNaN(e.date.getTime()) ? e.date : new Date();
+  const files = e.attachments.map((a) => ({ ...a, filename: noNul(a.filename), mime: noNul(a.mime) }));
+  const kept: Attachment[] = [], dropped: string[] = [...(e.droppedAttachments ?? [])];
+  for (const a of files) {
+    if (a.data.length > MAX_ATTACHMENT) dropped.push(`${a.filename} (over ${MAX_ATTACHMENT / 1024 / 1024} MB)`);
+    else if (kept.length >= MAX_ATTACHMENTS) dropped.push(`${a.filename} (past the ${MAX_ATTACHMENTS}-attachment limit)`);
+    else kept.push(a);
+  }
+  return {
+    ...e, date, messageId: e.messageId == null ? null : noNul(e.messageId), from: tidyAddress(e.from), to: e.to.map(tidyAddress), cc: e.cc.map(tidyAddress),
+    envelopeTo: e.envelopeTo?.map(tidyAddress), subject: noNul(e.subject), text: noNul(e.text), html: e.html == null ? null : noNul(e.html),
+    attachments: kept, ...(dropped.length ? { droppedAttachments: dropped } : {}),
+  };
+}
 
 const sameDomain = (host: string, domain: string) => host === domain || host.endsWith(`.${domain}`);
 
@@ -107,7 +132,7 @@ export function fromPostmark(j: Record<string, unknown>): ParsedEmail {
   const fromFull = j.FromFull as { Email?: string; Name?: string } | undefined;
   const text = String(j.TextBody ?? "") || (j.HtmlBody ? htmlToText(String(j.HtmlBody)) : "");
   const from = fromFull?.Email ? { addr: fromFull.Email.toLowerCase(), name: fromFull.Name || null } : parseAddress(String(j.From ?? "")) ?? { addr: "unknown@unknown", name: null };
-  return {
+  return tidyEmail({
     messageId: String(header("Message-ID") ?? j.MessageID ?? "") || null,
     from,
     senderVerified: senderAuthenticated(authResults, header("Received-SPF"), from.addr),
@@ -118,17 +143,17 @@ export function fromPostmark(j: Record<string, unknown>): ParsedEmail {
     text,
     html: j.HtmlBody ? String(j.HtmlBody) : null,
     date: j.Date ? new Date(String(j.Date)) : new Date(),
-    attachments: cap((Array.isArray(j.Attachments) ? j.Attachments : []).map((a: Record<string, unknown>) => ({
+    attachments: ((Array.isArray(j.Attachments) ? j.Attachments : []).map((a: Record<string, unknown>) => ({
       filename: String(a.Name ?? "attachment"), mime: String(a.ContentType ?? "application/octet-stream"), data: b64(a.Content),
     }))),
-  };
+  });
 }
 
 /** The generic JSON shape. */
 export function fromGeneric(j: Record<string, unknown>): ParsedEmail {
   const html = j.html ? String(j.html) : null;
   const from = parseAddress(String(j.from ?? "")) ?? { addr: "unknown@unknown", name: null };
-  return {
+  return tidyEmail({
     messageId: j.messageId ? String(j.messageId) : j["message-id"] ? String(j["message-id"]) : null,
     from,
     // A relay holding the inbound token can pass on what the receiving server reported.
@@ -140,10 +165,10 @@ export function fromGeneric(j: Record<string, unknown>): ParsedEmail {
     text: String(j.text ?? "") || (html ? htmlToText(html) : ""),
     html,
     date: j.date ? new Date(String(j.date)) : new Date(),
-    attachments: cap((Array.isArray(j.attachments) ? j.attachments : []).map((a: Record<string, unknown>) => ({
+    attachments: ((Array.isArray(j.attachments) ? j.attachments : []).map((a: Record<string, unknown>) => ({
       filename: String(a.filename ?? a.name ?? "attachment"), mime: String(a.contentType ?? a.mime ?? "application/octet-stream"), data: b64(a.content),
     }))),
-  };
+  });
 }
 
 /** Raw RFC 822 MIME, parsed with mailparser. */
@@ -159,7 +184,7 @@ export async function fromRaw(raw: Buffer | string): Promise<ParsedEmail> {
   const html = typeof m.html === "string" ? m.html : null;
   // Raw lines, top of the message first: every occurrence, however many a sender added.
   const every = (name: string) => (m.headerLines ?? []).filter((h) => h.key === name).map((h) => h.line.slice(h.line.indexOf(":") + 1).replace(/\r?\n\s+/g, " ").trim());
-  return {
+  return tidyEmail({
     messageId: m.messageId ?? null,
     from,
     senderVerified: senderAuthenticated(every("authentication-results"), every("received-spf")[0], from.addr),
@@ -171,9 +196,9 @@ export async function fromRaw(raw: Buffer | string): Promise<ParsedEmail> {
     text: m.text ?? (html ? htmlToText(html) : ""),
     html,
     date: m.date ?? new Date(),
-    attachments: cap((m.attachments ?? []).filter((a) => a.contentDisposition !== "inline" || a.contentType === "application/pdf")
+    attachments: ((m.attachments ?? []).filter((a) => a.contentDisposition !== "inline" || a.contentType === "application/pdf")
       .map((a) => ({ filename: a.filename ?? "attachment", mime: a.contentType, data: a.content }))),
-  };
+  });
 }
 
 /** Pick the parser for a JSON body. */
