@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "seed": "node scripts/seed.mjs",
     "seed:reset": "node scripts/seed.mjs --reset",
+    "demo:score": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --env-file=.env.local --import ./test/register.mjs scripts/demo-score.mjs",
     "test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --import ./test/register.mjs --test \"src/**/*.test.ts\""
   },
   "dependencies": {

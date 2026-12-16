@@ -4,13 +4,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
-export type NavItem = { href: string; label: string; icon: string; count?: number; countTone?: "red" | "indigo" | "slate"; section?: string };
+export type NavItem = { href: string; label: string; icon: string; count?: number; countTone?: "red" | "indigo" | "slate"; section?: string; tag?: string };
 
 const ICONS: Record<string, string> = {
   day: "M3 12l9-9 9 9M5 10v10h14V10", assistant: "M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z", tasks: "M9 11l3 3 8-8M4 6h4M4 12h2M4 18h4", inbox: "M3 13h5l2 3h4l2-3h5M5 5h14l2 8v6H3v-6z",
   clients: "M16 11a4 4 0 10-8 0M4 20a8 8 0 0116 0", policies: "M7 3h7l5 5v13H7zM14 3v5h5", renewals: "M4 4v6h6M20 20v-6h-6M5 13a7 7 0 0012 3M19 11A7 7 0 007 8",
   sales: "M4 19h16M7 15l4-4 3 3 5-6", certs: "M6 3h12v14l-6 4-6-4zM9 8h6M9 12h6", claims: "M12 3l9 16H3zM12 10v4M12 17v.5",
-  accounting: "M4 7h16M4 12h16M4 17h10", reports: "M5 20V10M12 20V4M19 20v-7", admin: "M12 8a4 4 0 100 8 4 4 0 000-8zM3 12h2M19 12h2M12 3v2M12 19v2",
+  accounting: "M4 7h16M4 12h16M4 17h10", reports: "M5 20V10M12 20V4M19 20v-7", policycheck: "M7 3h7l5 5v13H7zM14 3v5h5M10 15l2 2 4-4", compare: "M4 5h7v14H4zM13 5h7v14h-7M6.5 9h2M6.5 12h2M15.5 9h2M15.5 12h2", admin: "M12 8a4 4 0 100 8 4 4 0 000-8zM3 12h2M19 12h2M12 3v2M12 19v2",
 };
 
 function Icon({ name }: { name: string }) {
@@ -36,7 +36,8 @@ export function Sidebar({ items, agency }: { items: NavItem[]; agency: string })
               {header && <div className="mt-4 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{header}</div>}
               <Link href={i.href} aria-current={active(i.href) ? "page" : undefined}
                 className={`flex items-center gap-2.5 rounded-md px-2 py-1.5 ${active(i.href) ? "bg-slate-800 font-medium text-white" : "hover:bg-slate-800/60 hover:text-white"}`}>
-                <Icon name={i.icon} /><span className="flex-1">{i.label}</span>
+                <Icon name={i.icon} /><span className={i.tag ? "flex-1 whitespace-nowrap" : "flex-1"}>{i.label}</span>
+                {i.tag && <span className="-mr-1 shrink-0 rounded bg-amber-400/15 px-1 text-[10px] font-semibold text-amber-300 ring-1 ring-inset ring-amber-300/30">{i.tag}</span>}
                 {!!i.count && <span className={`rounded-full px-1.5 text-[11px] font-semibold tabular-nums ${i.countTone === "red" ? "bg-rose-500 text-white" : i.countTone === "indigo" ? "bg-indigo-500 text-white" : "bg-slate-700 text-slate-200"}`}>{i.count}</span>}
               </Link>
             </div>
@@ -54,7 +55,7 @@ export function MobileNav({ items }: { items: NavItem[] }) {
   return (
     <nav aria-label="Main" className="flex gap-1 overflow-x-auto border-b border-slate-200 bg-slate-900 px-2 py-1.5 text-sm text-slate-200 md:hidden">
       {items.map((i) => <Link key={i.href} href={i.href} aria-current={active(i.href) ? "page" : undefined}
-        className={`inline-flex min-h-10 items-center whitespace-nowrap rounded-md px-2.5 ${active(i.href) ? "bg-slate-700 font-medium text-white" : "hover:bg-slate-800"}`}>{i.label}{i.count ? ` (${i.count})` : ""}</Link>)}
+        className={`inline-flex min-h-10 items-center whitespace-nowrap rounded-md px-2.5 ${active(i.href) ? "bg-slate-700 font-medium text-white" : "hover:bg-slate-800"}`}>{i.tag ? `${i.tag}: ` : ""}{i.label}{i.count ? ` (${i.count})` : ""}</Link>)}
     </nav>
   );
 }
