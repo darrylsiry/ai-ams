@@ -105,6 +105,9 @@ export default async function MyDay({ searchParams }: { searchParams: Promise<Re
         </>}
       />
 
+      {/* Across the top, at the owner's request (2026-12-16); not shown at all when it can't be used (UX-064). */}
+      {assistantOn && <AskBox userId={user.id} suggestions={ASK_SUGGESTIONS} />}
+
       {/* On a phone one line of counts, so the first task shows without scrolling (UX-059). */}
       <p className="mb-4 flex flex-wrap gap-x-3 gap-y-1 text-sm sm:hidden">
         <Link href="/tasks?view=mine&due=overdue" className={overdue ? "font-semibold text-rose-700" : "text-slate-600"}>Overdue {overdue}</Link><span aria-hidden className="text-slate-300">·</span>
@@ -153,8 +156,6 @@ export default async function MyDay({ searchParams }: { searchParams: Promise<Re
         </div>
 
         <div className="flex min-w-0 flex-col gap-5 [&>*:last-child]:flex-1">
-          {/* Below the queue on a phone and beside it on a desk; not shown at all when it can't be used (UX-064). */}
-          {assistantOn && <Card title="Ask about your work" pad><AskBox userId={user.id} suggestions={ASK_SUGGESTIONS} /></Card>}
           <Card title="Email to triage" action={<Link href="/inbox" className={cls.link}>Inbox</Link>}>
             {emails.length === 0 ? <Empty>Nothing waiting. Forward client email to <span className="font-mono text-xs">{user.inbox_alias}@{process.env.INBOUND_EMAIL_DOMAIN || "amsinbox.siryous.app"}</span> and it becomes a task.</Empty> : (
               <ul className="divide-y divide-slate-100">
