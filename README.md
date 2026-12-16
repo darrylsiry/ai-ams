@@ -35,7 +35,8 @@ Open http://localhost:3200. Locally there is no sign-in page: choose who you are
 full day of work, **Catherine Holloway** (principal) for the team view, **Lisa Morgan** for accounting,
 or **Morgan Ellis** (admin) for user management.
 
-`npm run seed:reset` wipes and rebuilds the demo data. `docker compose up --build` runs the whole stack
+`npm run seed:reset` wipes and rebuilds the demo data. `node --env-file=.env.local scripts/demo-emails.mjs` (in `web/`, with
+the dev server running) puts 20 fresh emails in Inbox > Needs triage for a demo; running it again the same day adds none. `docker compose up --build` runs the whole stack
 in containers instead.
 
 ## The demo agency
