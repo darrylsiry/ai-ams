@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { setUserAction } from "../actions";
 import { GlobalSearchInput } from "@/components/global-search";
-import { Menu, MobileNav, Shortcuts, Sidebar, type NavItem } from "@/components/shell";
+import { Menu, MobileNav, NextTask, Shortcuts, Sidebar, type NavItem } from "@/components/shell";
 import { Avatar } from "@/components/ui";
 import { ensureDailyAutomation } from "@/lib/automation";
 import { one } from "@/lib/db";
@@ -56,7 +56,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <form action="/search" className="min-w-0 flex-1">
             <GlobalSearchInput />
           </form>
-          <Link href="/tasks/next" className="inline-flex whitespace-nowrap rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-500" title="Open your highest-priority task (n)">Next task →</Link>
+          <NextTask />
           <Menu label={<>＋ New</>}>
             {[["/tasks/new", "Task"], ["/clients/new", "Client or prospect"], ["/policies/new", "Policy"], ["/certificates/new", "Certificate"], ["/claims/new", "Claim"], ["/sales/new", "Opportunity"], ...(!authEnabled() || can(user, "admin") ? [["/inbox/simulate", "Email (test intake)"]] : [])].map(([h, l]) => (
               <Link key={h} href={h} role="menuitem" className="block px-3 py-2 text-slate-700 hover:bg-slate-50">{l}</Link>

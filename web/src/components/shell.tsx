@@ -17,6 +17,12 @@ function Icon({ name }: { name: string }) {
   return <svg aria-hidden viewBox="0 0 24 24" className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round"><path d={ICONS[name] ?? ICONS.day} /></svg>;
 }
 
+/** The way to the next piece of work, and the main button on every page but the demos, which have nothing to do with the task queue. */
+export function NextTask() {
+  const demo = usePathname().startsWith("/demo/");
+  return <Link href="/tasks/next" className={`inline-flex whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ${demo ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50" : "bg-indigo-600 text-white hover:bg-indigo-500"}`} title="Open your highest-priority task (n)">Next task →</Link>;
+}
+
 export function Sidebar({ items, agency }: { items: NavItem[]; agency: string }) {
   const path = usePathname();
   const active = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(`${href}/`));

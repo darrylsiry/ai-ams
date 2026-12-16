@@ -10,7 +10,7 @@ import { docHref } from "@/lib/demo/render";
 import { latestRun, presentations, runEvents } from "@/lib/demo/store";
 import { addDays, money, todayISO, usDate, when } from "@/lib/format";
 import { RunButton } from "../../live-panel";
-import { DemoHeader, DocLink, whyNotRun } from "../../parts";
+import { BackToList, DemoHeader, DocLink, whyNotRun } from "../../parts";
 import { Comparison } from "./comparison";
 
 export const dynamic = "force-dynamic";
@@ -33,6 +33,7 @@ export default async function QuoteComparisonDetail({ params }: { params: Promis
     <>
       <DemoHeader title={t.insured.name} crumbs={[{ href: "/demo/quote-comparison", label: "Quote comparison" }]} subtitle={`${LINES[c.lob].label}, ${c.offers.length} quotes received`}
         actions={<>
+          <BackToList kind="quote_comparison" />
           {run && <RunButton url="" title={title} mode={mode} resultHref={href} label="Replay Claude's work" className={cls.btn} replay={{ events, when: when(run.finished_at) }} />}
           <RunButton url={`${href}/run`} title={title} mode={mode} resultHref={href} label={run ? "Compare again" : "Compare quotes"} className={run ? cls.btn : cls.btnPrimary} disabled={why} />
         </>} />
@@ -43,6 +44,7 @@ export default async function QuoteComparisonDetail({ params }: { params: Promis
       {!run ? <Card pad><p className="max-w-2xl text-sm text-slate-600">These quotes haven&apos;t been compared. Claude will read the submission and every quote, lay them side by side, point out the differences that matter to this client and write a summary. It takes about a minute.</p></Card>
         : <Comparison key={run.id} caseId={c.id} lob={c.lob} runId={run.id} result={run.result} offers={offers} expiring={{ name: CARRIERS[c.expiring.carrier].short, premium: c.expiring.premium }} disabled={why}
             saved={saved.map((p) => ({ ...p, created_at: when(p.created_at) }))} ran={`Read in ${Math.round(run.ms / 1000)} seconds on ${when(run.finished_at)}${run.by ? ` by ${run.by}` : ""}`} />}
+      {run && <div className="mt-6"><BackToList kind="quote_comparison" main /></div>}
     </>
   );
 }

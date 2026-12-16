@@ -9,7 +9,7 @@ import { docHref } from "@/lib/demo/render";
 import { latestRun, runEvents } from "@/lib/demo/store";
 import { money, plural, todayISO, usDate, when } from "@/lib/format";
 import { RunButton } from "../../live-panel";
-import { DemoHeader, DocLink, whyNotRun } from "../../parts";
+import { BackToList, DemoHeader, DocLink, whyNotRun } from "../../parts";
 import { EmailDraft } from "./email-draft";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +36,7 @@ export default async function PolicyCheckDetail({ params }: { params: Promise<{ 
     <>
       <DemoHeader title={t.insured.name} crumbs={[{ href: "/demo/policy-check", label: "Policy check" }]} subtitle={`${LINES[c.lob].label} with ${carrier.name}`}
         actions={<>
+          <BackToList kind="policy_check" main={!!run} />
           {run && <RunButton url="" title={title} mode={{ kind: "check" }} resultHref={href} label="Replay Claude's work" className={cls.btn} replay={{ events, when: when(run.finished_at) }} />}
           <RunButton url={`${href}/run`} title={title} mode={{ kind: "check" }} resultHref={href} label={run ? "Check again" : "Check policy"} className={run ? cls.btn : cls.btnPrimary} disabled={why} />
         </>} />
@@ -78,6 +79,7 @@ export default async function PolicyCheckDetail({ params }: { params: Promise<{ 
           </div>
         </details>
       )}
+      {run && <div className="mt-6"><BackToList kind="policy_check" main /></div>}
     </>
   );
 }
