@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { PageHeader, Pill, cls } from "@/components/ui";
@@ -16,6 +17,11 @@ export function DemoHeader({ title, subtitle, actions, crumbs, note }: { title: 
     </>
   );
 }
+
+/** From one client's result back to the list. `main` makes it the page's main button, for a page with nothing left to do on it. */
+export const BackToList = ({ kind, main = false }: { kind: Kind; main?: boolean }) => (
+  <Link href={kind === "policy_check" ? "/demo/policy-check" : "/demo/quote-comparison"} className={main ? cls.btnPrimary : cls.btn}><span aria-hidden>←</span>{kind === "policy_check" ? "Back to policy checks" : "Back to quote comparisons"}</Link>
+);
 
 /** Why this person can't start a run, or undefined when they can. */
 export async function whyNotRun(user?: User): Promise<string | undefined> {
