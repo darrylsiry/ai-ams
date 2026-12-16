@@ -33,7 +33,7 @@ export default async function QuoteComparisonDetail({ params }: { params: Promis
     <>
       <DemoHeader title={t.insured.name} crumbs={[{ href: "/demo/quote-comparison", label: "Quote comparison" }]} subtitle={`${LINES[c.lob].label}, ${c.offers.length} quotes received`}
         actions={<>
-          <BackToList kind="quote_comparison" />
+          <BackToList kind="quote_comparison" main={!!run} />
           {run && <RunButton url="" title={title} mode={mode} resultHref={href} label="Replay Claude's work" className={cls.btn} replay={{ events, when: when(run.finished_at) }} />}
           <RunButton url={`${href}/run`} title={title} mode={mode} resultHref={href} label={run ? "Compare again" : "Compare quotes"} className={run ? cls.btn : cls.btnPrimary} disabled={why} />
         </>} />
