@@ -42,6 +42,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can(user, "accounting.view") ? [{ href: "/accounting", label: "Accounting", icon: "accounting", section: "Back office" } as NavItem] : []),
     { href: "/reports", label: "Reports", icon: "reports", section: can(user, "accounting.view") ? undefined : "Back office" },
     { href: "/admin", label: "Admin", icon: "admin" },
+    // Demonstrations on synthetic documents, kept apart from the agency's own records.
+    { href: "/demo/policy-check", label: "Policy check", icon: "policycheck", section: "Demo", tag: "Demo" },
+    { href: "/demo/quote-comparison", label: "Quote comparison", icon: "compare", tag: "Demo" },
   ];
   return (
     <div className="flex min-h-screen">
